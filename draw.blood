@@ -13,11 +13,6 @@ priv const GOLD: u32 = 0xeed49f
 // The frame's translucent fills, blended over the ground.
 priv const SELECTED: u32 = 0x333f46
 priv const HEADING: u32 = 0x2b2d39
-priv const PURPLE_FILL: u32 = 0x3b374f
-priv const RED_FILL: u32 = 0x403441
-// Half of each, for the cell a trace's line runs through.
-priv const PURPLE_EDGE: u32 = 0x2f2e41
-priv const RED_EDGE: u32 = 0x322d3a
 priv const GRID: u32 = 0x2f313d
 priv const DIVIDER: u32 = 0x393a46
 
@@ -130,52 +125,39 @@ priv fn meter(mut g: terminal.Grid, x: u64, y: u64, width: u64, usage: u64, colo
     for i in 0..width { text(mut g, x + i, y, 1, bar, if i < filled { color } else { TRACK }) }
 }
 
-// One column per value, up to `ceiling`, drawn as a thin stepped line over a faint fill. The
-// line sits at the foot of a row (`▁`) or, where its neighbours share that row, on its middle
-// (`─`), so the strokes down the side of a higher column always meet it. An absent value leaves
-// the column empty, and a measured zero keeps a baseline so it stays distinct from a gap.
-// `edge` is half the fill, behind a line that crosses the middle of a cell.
-pub fn graph(mut g: terminal.Grid, x: u64, y: u64, h: u64, columns: Vec<Option<u64>>, ceiling: u64, color: u32, fill: u32, edge: u32) {
+// btop's dot graph: one braille column per value, filled from the foot up to `ceiling` with
+// four dot rows to a cell. Each row of cells takes its own step of `stops`, bottom colour first;
+// without `blend` it takes the nearest stop, for terminals of sixteen colours. An absent value
+// leaves the column empty, and a measured zero keeps a row of dots so it stays distinct from a gap.
+pub fn graph(mut g: terminal.Grid, x: u64, y: u64, h: u64, columns: Vec<Option<u64>>, ceiling: u64, stops: Vec<u32>, blend: bool = true) {
     let plain = g.glyphs is .Ascii
-    // Half rows above the baseline: the foot and the middle of each of the `h` rows.
-    let levels: Vec<Option<u64>> = []
-    for column in columns {
-        let level: Option<u64> = .None
-        if column is .Some(value) {
-            let halves = (std.num.min(value, ceiling) * (2 * h - 1) + ceiling / 2) / ceiling
-            level = .Some(if value == 0 { 0 } else { std.num.max(1, halves) })
-        }
-        levels.push(level)
-    }
-    for col in 0..levels.len() {
-        let .Some(level) = levels[col] else { continue }
-        let row = h - 1 - level / 2
-        let before: Option<u64> = if col > 0 { levels[col - 1] } else { .None }
-        let after: Option<u64> = if col + 1 < levels.len() { levels[col + 1] } else { .None }
-        // The lowest row each side of the column reaches down to.
-        let left = std.num.max(row, trace_row(before, h) ?? row)
-        let right = std.num.max(row, trace_row(after, h) ?? row)
-        let flat = (trace_row(before, h) ?? row) == row && (trace_row(after, h) ?? row) == row
-        let middle = level % 2 == 1 && (level == 1 || flat)
-        let line = if middle { if plain { "-" } else { "─" } } else { "▁" }
-        let foot = if plain && !middle { "_" } else { line }
-        put(mut g, x + col, y + row, 1, foot, ink(color, if middle { edge } else { BG }))
-        for r in row + 1..h {
-            let side = if r <= left && r <= right { "│" } else if r <= left { "▏" } else if r <= right { "▕" } else { "" }
-            if side != "" {
-                put(mut g, x + col, y + r, 1, if plain { "|" } else { side }, ink(color, fill))
-            } else {
-                // A rule under the trace shows through the fill.
-                let rule = terminal.cell_text(g, x + col, y + r) == "─"
-                put(mut g, x + col, y + r, 1, if rule { "─" } else { " " }, ink(GRID, fill))
-            }
+    for col in 0..columns.len() {
+        let .Some(value) = columns[col] else { continue }
+        let level = std.num.max(1, std.num.min(value, ceiling) * h * 4 / ceiling)
+        let top = h - (level + 3) / 4
+        for row in top..h {
+            let dots = std.num.min(4, level - (h - row - 1) * 4)
+            let mark = if plain { if dots > 2 { ":" } else { "." } } else if dots == 1 { "⣀" } else if dots == 2 { "⣤" } else if dots == 3 { "⣶" } else { "⣿" }
+            put(mut g, x + col, y + row, 1, mark, pen(shade(stops, h - row - 1, h, blend)))
         }
     }
 }
 
-priv fn trace_row(level: Option<u64>, h: u64) -> Option<u64> {
-    let .Some(found) = level else { return .None }
-    .Some(h - 1 - found / 2)
+// The colour of the cell row `up` rows above the foot of a plot of `h` rows.
+priv fn shade(stops: Vec<u32>, up: u64, h: u64, blend: bool) -> u32 {
+    if h < 2 || stops.len() < 2 { return stops[0] }
+    // How far up the ramp, in 256ths of a step between stops.
+    let at = up * (stops.len() - 1) * 256 / (h - 1)
+    if !blend { return stops[(at + 128) / 256] }
+    let under = std.num.min(at / 256, stops.len() - 2)
+    let over = at - under * 256
+    let mixed: u32 = 0
+    for shift in [65536u64, 256, 1] {
+        let low = (stops[under].to_u64() / shift) % 256
+        let high = (stops[under + 1].to_u64() / shift) % 256
+        mixed += (((low * (256 - over) + high * over) / 256) * shift).to_u32()
+    }
+    mixed
 }
 
 // The smallest power of two, at least 1 KiB/s, that holds every visible rate.
@@ -403,7 +385,7 @@ priv fn cpu_plot(mut g: terminal.Grid, s: State, full: bool, x: u64, y: u64, wid
             text(mut g, x + i, y + rows / 2, 1, "─", GRID)
         }
     }
-    graph(mut g, x + left, y, rows, columns, 1000, PURPLE, PURPLE_FILL, PURPLE_EDGE)
+    graph(mut g, x + left, y, rows, columns, 1000, [PURPLE, TEAL, GREEN], !s.basic)
     if unmeasured(columns) { text(mut g, x + left, y + rows - 1, width - left, "warming up", MUTED) }
     if full {
         text(mut g, x, y, 4, "100%", MUTED)
@@ -425,7 +407,7 @@ priv fn rx_plot(mut g: terminal.Grid, s: State, full: bool, x: u64, y: u64, widt
             text(mut g, x + i, y + rows / 2, 1, "─", GRID)
         }
     }
-    graph(mut g, x + left, y, rows, columns, ceiling, RED, RED_FILL, RED_EDGE)
+    graph(mut g, x + left, y, rows, columns, ceiling, [PURPLE, RED], !s.basic)
     if unmeasured(columns) { text(mut g, x + left, y + rows - 1, width - left, "warming up", MUTED) }
     if full {
         text(mut g, x, y, 4, compact(ceiling), MUTED)
@@ -1041,10 +1023,9 @@ priv fn wide_footer(s: State, width: u64) -> str {
 
 // The ANSI colour for each role. Left to quantize, the dark ground comes out blue.
 priv fn basic_color(color: terminal.Color) -> terminal.Color {
-    let roles: [(u32, u8); 18] = [
+    let roles: [(u32, u8); 14] = [
         (BG, 0), (HEADING, 0), (INK, 15), (MUTED, 7), (RULE, 8), (TRACK, 8), (SELECTED, 4), (GRID, 8), (DIVIDER, 8),
-        (PURPLE, 13), (PURPLE_FILL, 0), (GREEN, 10), (RED, 9), (RED_FILL, 0), (TEAL, 14), (GOLD, 11),
-        (PURPLE_EDGE, 0), (RED_EDGE, 0)
+        (PURPLE, 13), (GREEN, 10), (RED, 9), (TEAL, 14), (GOLD, 11)
     ]
     let packed = terminal.pack_color(color)
     for role in roles {
@@ -1072,21 +1053,15 @@ priv fn adapt(mut g: terminal.Grid, s: State) {
     if s.basic { limit_colors(mut g) }
 }
 
-// Without colours, or in ASCII, a meter's track takes its own glyph, and the faint rules of a
-// plot go: they would read as part of its trace.
+// Without colours, or in ASCII, a meter's track takes its own glyph.
 priv fn thin_tracks(mut g: terminal.Grid) {
     let track = terminal.pack_color(terminal.hex_color(TRACK))
-    let grid = terminal.pack_color(terminal.hex_color(GRID))
     let plain = g.glyphs is .Ascii
     for row in 0..g.rows {
         for col in 0..g.cols {
             let bar = terminal.cell_text(g, col, row)
-            if bar != "▄" && bar != "🬋" && bar != "─" { continue }
+            if bar != "▄" && bar != "🬋" { continue }
             let style = terminal.cell_style(g, col, row)
-            if bar == "─" {
-                if terminal.pack_color(style.fg) == grid { put(mut g, col, row, 1, " ", style) }
-                continue
-            }
             let empty = terminal.pack_color(style.fg) == track
             let thin = if bar == "🬋" { "─" } else { "▁" }
             let mark = if plain { if empty { "." } else { "=" } } else if empty { thin } else if thin == "─" { "🬋" } else { "▄" }

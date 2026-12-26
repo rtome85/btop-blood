@@ -542,7 +542,25 @@ and solid block graph edges.
 **Files likely touched:** `draw.blood`, tests.
 **Spec:** UI-01, UI-03.
 
-## Checkpoint F: Full Classic+ screen — after Tasks 16–18F
+## Task 18G: btop-style dot graphs
+
+At the user's request the thin line of 18F gives way to btop's graph style, in
+the design frame and in the app.
+
+**Acceptance criteria:**
+- [x] CPU and RX graphs are braille dot columns, coloured by height; gaps stay empty and a zero keeps one row of dots.
+- [x] The `.pen` Classic+ frame and its exported preview show the same style.
+- [x] ASCII, no colour and 16 colours keep the shape readable.
+
+**Verification:**
+- [x] `make test`, `make check` and `git diff --check` pass.
+- [x] Recapture the screenshots and update the spec and validation notes.
+
+**Dependencies:** 18F.
+**Files likely touched:** `draw.blood`, tests, `docs/btop-variants.pen` (local).
+**Spec:** UI-01, UI-03.
+
+## Checkpoint F: Full Classic+ screen — after Tasks 16–18G
 
 - [x] Full test/check/build gate passes; reference/full/compact/below-minimum screenshots and geometry assertions agree.
 - [x] The complete process/network interaction path works after resize and in fallback fixtures, with no false readouts or lost selection.
