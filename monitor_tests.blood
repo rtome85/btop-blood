@@ -149,10 +149,17 @@ test "scrolling stops at the last page and moves up immediately" {
     let visible = process_capacity(40)
     assert visible == 18
     for _ in 0..100 { let _ = handle(mut state, .Key { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS }, visible) }
-    assert state.offset == 13
-    state.offset = 30
+    assert state.rank == 30 && state.offset == 13
     let _ = handle(mut state, .Key { code: terminal.KEY_UP, mods: 0, kind: terminal.KEY_PRESS }, visible)
-    assert state.offset == 12
+    assert state.rank == 29 && state.offset == 13
+    // A shorter window keeps the selection on screen; the resize prompt moves nothing.
+    settle(mut state, 4)
+    assert state.offset == 26
+    settle(mut state, 0)
+    let _ = handle(mut state, .Key { code: terminal.KEY_UP, mods: 0, kind: terminal.KEY_PRESS }, 0)
+    assert state.rank == 29 && state.offset == 26
+    settle(mut state, visible)
+    assert state.offset == 13
 }
 
 
@@ -485,4 +492,84 @@ test "the User column appears where it fits" {
     screen.fit(80, 24)
     draw(mut screen.grid, state)
     assert !grid_text(screen.grid).contains("alice")
+}
+
+priv fn proc_row(pid: u64, started: u64, name: str, cpu: Option<u64>, rss: u64) -> Process {
+    Process { pid, name: name.clone(), state: "S", ticks: 0, started, rss, cpu }
+}
+
+priv fn tap(mut state: State, code: u32) {
+    let _ = handle(mut state, .Key { code, mods: 0, kind: terminal.KEY_PRESS }, 7)
+}
+
+priv fn pids(state: State) -> str {
+    let out: str = ""
+    for p in state.data.procs { out.push("${p.pid} ") }
+    move out
+}
+
+priv fn chosen(state: State) -> u64 {
+    let .Some(key) = state.selected else { return 0 }
+    key.0
+}
+
+test "sorts are deterministic, with unknown CPU last and ties by PID" {
+    let state = State {}
+    state.data.procs = [proc_row(9, 1, "b", .None, 10), proc_row(3, 1, "a", .Some(0), 30), proc_row(5, 1, "a", .Some(500), 10), proc_row(1, 1, "c", .None, 20), proc_row(2, 1, "d", .Some(0), 10)]
+    sort_processes(mut state.data, 0)
+    assert pids(state) == "5 2 3 1 9 "
+    sort_processes(mut state.data, 1)
+    assert pids(state) == "3 1 2 5 9 "
+    sort_processes(mut state.data, 2)
+    assert pids(state) == "3 5 9 1 2 "
+}
+
+test "selection follows its process through sorting, exit and PID reuse" {
+    let state = State {}
+    state.data.procs = [proc_row(1, 10, "d", .Some(400), 1), proc_row(2, 20, "c", .Some(300), 4), proc_row(3, 30, "b", .Some(200), 3), proc_row(4, 40, "a", .Some(100), 2)]
+    tap(mut state, 'j')
+    assert chosen(state) == 2 && state.rank == 1
+    tap(mut state, 'n')
+    assert pids(state) == "4 3 2 1 " && chosen(state) == 2 && state.rank == 2
+    tap(mut state, 'm')
+    assert chosen(state) == 2 && state.rank == 0
+
+    // PID 2 now names another process, so the row is taken rather than the number followed.
+    tap(mut state, 'n')
+    state.data.procs = [proc_row(4, 40, "a", .Some(100), 2), proc_row(3, 30, "b", .Some(200), 3), proc_row(1, 10, "d", .Some(400), 1), proc_row(2, 99, "z", .Some(300), 4)]
+    tap(mut state, 'x')
+    assert chosen(state) == 1 && state.rank == 2
+
+    // The list shrinks past the selected row, then empties, then returns.
+    state.data.procs = [proc_row(4, 40, "a", .Some(100), 2)]
+    tap(mut state, 'x')
+    assert chosen(state) == 4 && state.rank == 0
+    state.data.procs = []
+    tap(mut state, 'j')
+    assert state.selected.is_none() && state.rank == 0 && state.offset == 0
+    state.data.procs = [proc_row(8, 1, "n", .Some(0), 1), proc_row(9, 1, "o", .Some(0), 1)]
+    tap(mut state, 'x')
+    assert chosen(state) == 8
+}
+
+test "nothing is pinned before the first CPU reading" {
+    let state = State {}
+    state.data.procs = [proc_row(1, 1, "init", .None, 1), proc_row(2, 1, "busy", .None, 1)]
+    tap(mut state, 'x')
+    assert state.selected.is_none()
+    state.data.procs = [proc_row(1, 1, "init", .Some(0), 1), proc_row(2, 1, "busy", .Some(900), 1)]
+    tap(mut state, 'x')
+    assert chosen(state) == 2
+}
+
+test "the selected row is marked and the range is shown" {
+    let state = fixture()
+    for i in 0..30 { state.data.procs.push(proc_row(i + 100, 1, "idle", .Some(0), 0)) }
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("›     42") && grid_text(screen.grid).contains("1 of 31 · rows 1-18")
+    for _ in 0..20 { let _ = handle(mut state, .Key { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS }, 18) }
+    draw(mut screen.grid, state)
+    let out = grid_text(screen.grid)
+    assert out.contains("›    119") && out.contains("21 of 31 · rows 4-21") && !out.contains("worker")
 }

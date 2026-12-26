@@ -422,17 +422,24 @@ pub fn bucket(history: Vec<Point>, width: u64) -> Vec<Option<u64>> {
     move peaks
 }
 
+// Ties go to the lower PID. A process whose CPU is not known yet follows all that are.
 pub fn sort_processes(mut data: Snapshot, mode: u64) {
     if mode == 1 {
         data.procs.sort_by { a, b => if a.rss == b.rss { a.pid.cmp(b.pid) } else { b.rss.cmp(a.rss) } }
     } else if mode == 2 {
         data.procs.sort_by { a, b => if a.name == b.name { a.pid.cmp(b.pid) } else { a.name.cmp(b.name) } }
     } else {
-        // Unknown CPU orders with idle processes.
-        data.procs.sort_by { a, b =>
-            let x = a.cpu ?? 0
-            let y = b.cpu ?? 0
-            if x == y { a.pid.cmp(b.pid) } else { y.cmp(x) }
-        }
+        data.procs.sort_by { a, b => match (a.cpu, b.cpu) {
+            (.Some(x), .Some(y)) => if x == y { a.pid.cmp(b.pid) } else { y.cmp(x) },
+            (.Some(_), .None) => .Less,
+            (.None, .Some(_)) => .Greater,
+            (.None, .None) => a.pid.cmp(b.pid)
+        } }
     }
+}
+
+// The first row to show: `offset`, moved only as far as keeps `rank` inside `capacity` rows.
+pub fn viewport(offset: u64, rank: u64, count: u64, capacity: u64) -> u64 {
+    let start = std.num.min(offset, delta(count, capacity))
+    if rank < start { rank } else if rank >= start + capacity { delta(rank + 1, capacity) } else { start }
 }

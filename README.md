@@ -44,7 +44,7 @@ restores terminal settings on quit and termination signals.
 | `q`, Ctrl-C | Quit |
 | Space | Pause or resume sampling |
 | `c` / `m` / `n` | Sort processes by CPU / resident memory / name |
-| ↑ / ↓, `k` / `j` | Scroll processes |
+| ↑ / ↓, `k` / `j` | Move the process selection |
 | `i` | Choose the network interface: ↑ / ↓, Enter apply, Esc cancel |
 | `?` | Toggle help |
 | Esc | Close help or the interface picker |
@@ -65,6 +65,9 @@ restores terminal settings on quit and termination signals.
   the count is of processes sampled, not of tasks or threads. The user column
   (wider windows) is the effective user from `/etc/passwd`; other accounts show
   their UID and `--` means it could not be read. No NSS or network lookup.
+- The selection stays on its process, not its row: the list scrolls to keep it
+  visible as the order changes, and takes the same row if the process exits.
+  Processes without a CPU reading sort last.
 - Memory used is total minus `MemAvailable`; cache is `Cached + SReclaimable -
   Shmem` and overlaps the other figures. Values use binary units.
 - Network shows one non-loopback interface, never a sum. Auto picks the up

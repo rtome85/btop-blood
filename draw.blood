@@ -56,8 +56,14 @@ pub fn pad(s: str, width: u64) -> str {
     move out
 }
 
-priv fn pen(color: u32) -> terminal.Style {
-    terminal.style_fg_bg(terminal.hex_color(color), terminal.hex_color(BG))
+priv fn ink(color: u32, ground: u32) -> terminal.Style {
+    terminal.style_fg_bg(terminal.hex_color(color), terminal.hex_color(ground))
+}
+
+priv fn pen(color: u32) -> terminal.Style { ink(color, BG) }
+
+priv fn put(mut g: terminal.Grid, x: u64, y: u64, width: u64, s: str, style: terminal.Style) {
+    let _ = terminal.put_str_clipped(mut g, x, y, width, s, style)
 }
 
 priv fn text(mut g: terminal.Grid, x: u64, y: u64, width: u64, s: str, color: u32) {
@@ -277,18 +283,32 @@ priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h:
     if user_width > 0 { text(mut g, x + 11 + command_width, y + 1, user_width - 1, " USER", MUTED) }
     text(mut g, x + w - 23, y + 1, 21, " S    CPU%        MEM", MUTED)
     let count = process_capacity(g.rows)
-    let start = std.num.min(s.offset, delta(s.data.procs.len(), count))
-    for i in 0..std.num.min(count, delta(s.data.procs.len(), start)) {
-        let p = s.data.procs[start + i]
-        let row = y + 2 + i
-        text(mut g, x + 2, row, 8, pad("${p.pid}", 7), MUTED)
-        text(mut g, x + 11, row, command_width, p.name, if i == 0 { GREEN } else { INK })
+    let total = s.data.procs.len()
+    if total == 0 { return }
+    let rank = std.num.min(s.rank, total - 1)
+    let start = viewport(s.offset, rank, total, count)
+    let end = std.num.min(total, start + count)
+    for i in start..end {
+        let p = s.data.procs[i]
+        let row = y + 2 + i - start
+        let chosen = i == rank
+        let ground = if chosen { SELECTED } else { BG }
+        if chosen {
+            terminal.clear_rect(mut g, terminal.rect(x + 1, row, w - 2, 1), ink(INK, ground))
+            put(mut g, x + 1, row, 1, "›", ink(GREEN, ground))
+        }
+        put(mut g, x + 2, row, 8, pad("${p.pid}", 7), ink(if chosen { INK } else { MUTED }, ground))
+        put(mut g, x + 11, row, command_width, p.name, ink(if chosen { GREEN } else { INK }, ground))
         if user_width > 0 {
             let user = if p.user == "" { "--" } else { p.user.clone() }
-            text(mut g, x + 12 + command_width, row, user_width - 2, user, MUTED)
+            put(mut g, x + 12 + command_width, row, user_width - 2, user, ink(if chosen { INK } else { MUTED }, ground))
         }
-        text(mut g, x + w - 23, row, 21, " ${p.state} ${pad(reading(p.cpu), 7)} ${pad(human(p.rss), 9)}", INK)
+        put(mut g, x + w - 23, row, 21, " ${p.state} ${pad(reading(p.cpu), 7)} ${pad(human(p.rss), 9)}", ink(INK, ground))
     }
+    // Which row is selected and which are on screen, set into the bottom border.
+    let range = " ${rank + 1} of $total · rows ${start + 1}-$end "
+    let width = std.text.str_width(range)
+    if width + 4 <= w { text(mut g, x + w - 2 - width, y + h - 1, width, range, GOLD) }
 }
 
 priv fn link_state(up: Option<bool>) -> str {
@@ -338,10 +358,15 @@ pub fn process_capacity(rows: u64) -> u64 {
     delta(rows, std.num.clamp(rows / 3, 8, 14) + 9)
 }
 
+// Process rows on screen; none behind the resize prompt.
+pub fn table_rows(cols: u64, rows: u64) -> u64 {
+    if cols < 80 || rows < 24 { 0 } else { process_capacity(rows) }
+}
+
 pub fn draw(mut g: terminal.Grid, s: State) {
     terminal.clear(mut g)
     terminal.clear_rect(mut g, terminal.rect(0, 0, g.cols, g.rows), pen(INK))
-    if g.cols < 80 || g.rows < 24 {
+    if table_rows(g.cols, g.rows) == 0 {
         text(mut g, 1, 1, delta(g.cols, 2), "btop / blood", CYAN)
         // The picker consumes q.
         let quit = if s.mode is .Picker { "Ctrl-C" } else { "q" }
@@ -369,7 +394,7 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     let hints = if s.mode is .Picker {
         "↑↓ choose  Enter apply  Esc cancel  Ctrl-C quit"
     } else {
-        "q quit  space pause  c/m/n sort  ↑↓ scroll  i interface  ? help"
+        "q quit  space pause  c/m/n sort  ↑↓ select  i interface  ? help"
     }
     text(mut g, 3, g.rows - 2, g.cols - 6, hints, MUTED)
     text(mut g, 3, g.rows - 1, g.cols - 6, load_reading(s.data.load), MUTED)
@@ -379,7 +404,7 @@ pub fn draw(mut g: terminal.Grid, s: State) {
         let y0 = (g.rows - 16) / 2
         terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 16), pen(INK))
         panel(mut g, x, y0, 62, 16, "keys & metrics", CYAN)
-        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Scroll the process list", "i             Choose the network interface", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "~ marks a requested clock. SoC power includes the CPU.", "Read-only Linux /proc monitor. No process control."]
+        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Select a process", "i             Choose the network interface", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "~ marks a requested clock. SoC power includes the CPU.", "Read-only Linux /proc monitor. No process control."]
         for i in 0..lines.len() { text(mut g, x + 2, y0 + 1 + i, 58, lines[i], if i < 6 { INK } else { MUTED }) }
         text(mut g, x + 2, y0 + 1 + lines.len(), 58, cpu_sources(s.hw), MUTED)
         text(mut g, x + 2, y0 + 2 + lines.len(), 58, gpu_sources(s.hw.gpu), MUTED)
