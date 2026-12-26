@@ -234,6 +234,6 @@ and measured timing are explicit tasks with stop/evidence conditions. If a
 dependency or support promise needs changing, revise the spec before coding.
 
 The user approved `plan.md` and `todo.md` together on 2026-12-26. Tasks 1–15 are
-merged and 16–18 are on their branch; progress is tracked in `todo.md`. `/docs/` and `/design-previews/`
+merged and 16–18E are on their branch; progress is tracked in `todo.md`. `/docs/` and `/design-previews/`
 remain ignored; the
 `docs/tasks/` files are versioned separately from those local reference artifacts.
