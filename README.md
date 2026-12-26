@@ -1,7 +1,7 @@
 # btop / blood
 
 A btop-inspired, read-only Linux system monitor written in Blood. Live CPU
-history and per-core meters, memory and swap, aggregate network traffic, and a
+history and per-core meters, memory and swap, one network interface, and a
 scrollable process table, with a dark palette and rounded panels.
 
 The next version, `Classic+`, is being built in steps
@@ -62,9 +62,11 @@ restores terminal settings on quit and termination signals.
   page size. Exited, inaccessible, or malformed process entries are skipped.
 - Memory used is total minus `MemAvailable`; cache is `Cached + SReclaimable -
   Shmem` and overlaps the other figures. Values use binary units.
-- Network rates use actual elapsed monotonic time and sum all interfaces except
-  loopback. Bridges, tunnels, and virtual interfaces can count the same traffic
-  more than once. Missing network data is shown as unavailable.
+- Network shows one non-loopback interface, never a sum. Auto picks the up
+  interface on the lowest-metric IPv4 default route, then IPv6, then the first up
+  interface by name. It is a heuristic, not policy routing, and does not see
+  through VPNs. Rates use actual elapsed monotonic time; totals are the
+  interface's own counters. Switching interfaces or a counter reset starts again.
 - Metrics reflect the available Linux `/proc` namespace. Containers may expose
   host-wide CPU/memory alongside a restricted process list. No data is sent
   anywhere, and the monitor never signals or modifies processes.

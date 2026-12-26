@@ -126,13 +126,22 @@ priv fn memory_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: 
 }
 
 priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
-    panel(mut g, x, y, w, h, "network", GREEN)
+    let title: str = "network"
+    if s.shown is .Some(id) { title = "network · ${terminal.sanitize_visible(id.name)}" }
+    panel(mut g, x, y, w, h, title, GREEN)
     if !s.data.net_ok { text(mut g, x + 2, y + 2, w - 4, "network data unavailable", MUTED); return }
+    let .Some(id) = s.shown else { text(mut g, x + 2, y + 2, w - 4, "No active interface", MUTED); return }
+    let .Some(index) = find_nic(s.data.nics, id) else {
+        text(mut g, x + 2, y + 2, w - 4, "${terminal.sanitize_visible(id.name)} unavailable", GOLD)
+        return
+    }
+    let nic = s.data.nics[index]
     text(mut g, x + 2, y + 1, w - 4, "↓  ${speed(s.data.rx_rate)}", GREEN)
     text(mut g, x + 2, y + 2, w - 4, "↑  ${speed(s.data.tx_rate)}", CYAN)
-    text(mut g, x + 2, y + 3, w - 4, "RX total  ${human(s.data.net.rx)}", MUTED)
-    if h > 5 { text(mut g, x + 2, y + 4, w - 4, "TX total  ${human(s.data.net.tx)}", MUTED) }
-    if h > 7 { text(mut g, x + 2, y + 6, w - 4, "all interfaces · excludes lo", MUTED) }
+    text(mut g, x + 2, y + 3, w - 4, "RX total  ${human(nic.rx)}", MUTED)
+    if h > 5 { text(mut g, x + 2, y + 4, w - 4, "TX total  ${human(nic.tx)}", MUTED) }
+    let link = if nic.up is .Some(up) { if up { "up" } else { "down" } } else { "unknown" }
+    if h > 7 { text(mut g, x + 2, y + 6, w - 4, "auto · link $link", MUTED) }
 }
 
 priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
@@ -188,7 +197,7 @@ pub fn draw(mut g: terminal.Grid, s: State) {
         let y0 = (g.rows - 12) / 2
         terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 12), pen(INK))
         panel(mut g, x, y0, 62, 12, "keys & metrics", CYAN)
-        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Scroll the process list", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network sums non-loopback interfaces (may double-count).", "Read-only Linux /proc monitor. No process control."]
+        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Scroll the process list", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "Read-only Linux /proc monitor. No process control."]
         for i in 0..lines.len() { text(mut g, x + 2, y0 + 1 + i, 58, lines[i], if i < 5 { INK } else { MUTED }) }
     }
 }

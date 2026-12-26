@@ -1,0 +1,145 @@
+namespace btop
+
+priv fn nic(name: str, index: u64, up: bool, rx: u64) -> Nic {
+    Nic { id: NicId { name: name.clone(), index: .Some(index) }, up: .Some(up), rx, tx: rx }
+}
+
+priv fn name_of(id: Option<NicId>) -> str {
+    let .Some(found) = id else { return "-" }
+    found.name.clone()
+}
+
+priv fn row(name: str, rx: u64, tx: u64) -> str { "$name: $rx 0 0 0 0 0 0 0 $tx 0 0 0 0 0 0 0\n" }
+
+priv fn route4(name: str, flags: str, metric: u64) -> str {
+    "$name\t00000000\t0101A8C0\t$flags\t0\t0\t$metric\t00000000\t0\t0\t0\n"
+}
+
+priv fn route6(name: str, metric: str, flags: str) -> str {
+    let zero = "00000000000000000000000000000000"
+    "$zero 00 $zero 00 fe800000000000000000000000000001 $metric 00000001 00000000 $flags $name\n"
+}
+
+test "interface counters drop loopback and unparsable rows, in name order" {
+    let text = "Inter-| Receive | Transmit\n face |bytes packets|bytes\n${row("wlan0", 50, 60)}${row("lo", 9, 9)}${row("eth0", 100, 200)}bad0: x 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0\nshort0: 1 2 3\n"
+    let nics = parse_nics(text)
+    assert nics.len() == 2
+    assert nics[0].id.name == "eth0" && nics[0].rx == 100 && nics[0].tx == 200
+    assert nics[1].id.name == "wlan0" && nics[1].rx == 50 && nics[1].tx == 60
+}
+
+test "only usable default routes are kept" {
+    let v4 = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n${route4("eth0", "0003", 100)}${route4("down0", "0000", 0)}${route4("reject0", "0201", 0)}net0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\nbroken 00000000\n"
+    let a = parse_routes4(v4)
+    assert a.len() == 1 && a[0].name == "eth0" && a[0].metric == 100
+    // The kernel's unreachable default on lo has no RTF_UP.
+    let b = parse_routes6("${route6("wg0", "00000400", "00000003")}${route6("lo", "ffffffff", "00200200")}")
+    assert b.len() == 1 && b[0].name == "wg0" && b[0].metric == 1024
+}
+
+test "Auto prefers IPv4 by metric then name, then IPv6, then any up interface" {
+    let nics: Vec<Nic> = [nic("a0", 2, true, 0), nic("b0", 3, true, 0), nic("c0", 4, false, 0)]
+    let v4: Vec<Route> = [Route { name: "b0", metric: 50 }, Route { name: "a0", metric: 100 }, Route { name: "c0", metric: 1 }]
+    let v6: Vec<Route> = [Route { name: "a0", metric: 1 }]
+    assert name_of(auto_nic(nics, v4, v6)) == "b0"
+    let tie: Vec<Route> = [Route { name: "b0", metric: 7 }, Route { name: "a0", metric: 7 }]
+    assert name_of(auto_nic(nics, tie, [])) == "a0"
+    assert name_of(auto_nic(nics, [Route { name: "c0", metric: 1 }], [Route { name: "b0", metric: 1 }])) == "b0"
+    assert name_of(auto_nic(nics, [], [])) == "a0"
+    assert name_of(auto_nic([nic("c0", 4, false, 0)], v4, v6)) == "-"
+    assert name_of(auto_nic([], v4, v6)) == "-"
+}
+
+priv fn snap(at: u64, move nics: Vec<Nic>) -> Snapshot { Snapshot { at, nics: move nics, net_ok: true } }
+
+priv fn id(name: str, index: u64) -> Option<NicId> { .Some(NicId { name: name.clone(), index: .Some(index) }) }
+
+test "rates use elapsed time and warm up on first sight, switch, reset and rebase" {
+    let one = snap(SECOND, [nic("a0", 2, true, 1000), nic("b0", 3, true, 500)])
+    let two = snap(SECOND * 5 / 2, [nic("a0", 2, true, 4072), nic("b0", 3, true, 500)])
+    let first = follow(Snapshot {}, one, .None, id("a0", 2), false)
+    assert first.reset && first.rx_rate.is_none()
+    let steady = follow(one, two, id("a0", 2), id("a0", 2), false)
+    assert !steady.reset && (steady.rx_rate ?? 0) == 2048 && (steady.tx_rate ?? 0) == 2048
+    let idle = follow(one, two, id("b0", 3), id("b0", 3), false)
+    assert (idle.rx_rate ?? 9) == 0
+    let switched = follow(one, two, id("b0", 3), id("a0", 2), false)
+    assert switched.reset && switched.rx_rate.is_none() && name_of(switched.shown) == "a0"
+    let reset = follow(two, snap(SECOND * 4, [nic("a0", 2, true, 10)]), id("a0", 2), id("a0", 2), false)
+    assert reset.reset && reset.rx_rate.is_none()
+    let resumed = follow(one, two, id("a0", 2), id("a0", 2), true)
+    assert !resumed.reset && resumed.rx_rate.is_none()
+    let still = follow(one, snap(SECOND, [nic("a0", 2, true, 2000)]), id("a0", 2), id("a0", 2), false)
+    assert still.rx_rate.is_none()
+}
+
+test "a replaced index is a new interface, and missing data keeps the choice" {
+    let before = snap(SECOND, [nic("a0", 2, true, 100)])
+    let replaced = follow(before, snap(SECOND * 2, [nic("a0", 9, true, 200)]), id("a0", 2), id("a0", 9), false)
+    assert replaced.reset && replaced.rx_rate.is_none()
+    let gone = follow(before, snap(SECOND * 2, []), id("a0", 2), id("a0", 2), false)
+    assert !gone.reset && gone.rx_rate.is_none() && name_of(gone.shown) == "a0"
+    let unread = follow(before, Snapshot { at: SECOND * 2 }, id("a0", 2), .None, false)
+    assert !unread.reset && unread.rx_rate.is_none() && name_of(unread.shown) == "a0"
+}
+
+priv fn device(name: str, index: u64, state: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/sys/class/net/$name")?
+    std.sys.write_text("/sys/class/net/$name/flags", "0x1003\n")?
+    std.sys.write_text("/sys/class/net/$name/ifindex", "$index\n")?
+    std.sys.write_text("/sys/class/net/$name/operstate", "$state\n")?
+}
+
+priv fn counters(a: u64, b: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("/proc/net/dev", "${row("eth0", a, a)}${row("wlan0", b, b)}")?
+}
+
+test "Auto follows the default route, never sums, and restarts history on a switch" {
+    provide { std.sys.MemFs, Pages } {
+        std.sys.Fs.make_dir_all("/proc/net")?
+        std.sys.write_text("/proc/stat", "cpu 1 0 0 1 0 0 0 0\n")?
+        std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
+        device("eth0", 2, "up")?
+        device("wlan0", 3, "up")?
+        std.sys.write_text("/proc/net/route", route4("wlan0", "0003", 600))?
+        counters(1000, 5000)?
+        let state = State {}
+        refresh(mut state)?
+        assert name_of(state.shown) == "wlan0" && state.data.rx_rate.is_none()
+        counters(2000, 6000)?
+        refresh(mut state)?
+        assert (state.data.rx_rate ?? 0) > 0 && state.rx_history.len() == 2
+
+        std.sys.write_text("/proc/net/route", "${route4("wlan0", "0003", 600)}${route4("eth0", "0003", 100)}")?
+        counters(3000, 7000)?
+        refresh(mut state)?
+        assert name_of(state.shown) == "eth0" && state.data.rx_rate.is_none()
+        assert state.rx_history.len() == 1 && state.rx_history[0].value.is_none()
+        let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 80, 24)
+        draw(mut screen.grid, state)
+        let out = grid_text(screen.grid)
+        assert out.contains("network · eth0") && out.contains("RX total  2.9 KiB")
+
+        std.sys.write_text("/proc/net/dev", "")?
+        refresh(mut state)?
+        assert state.data.net_ok && state.shown.is_none()
+        draw(mut screen.grid, state)
+        assert grid_text(screen.grid).contains("No active interface")
+    }
+}
+
+test "link state needs an administratively up interface that is not reported down" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proc/net")?
+        device("eth0", 2, "down")?
+        device("wlan0", 3, "unknown")?
+        counters(1, 1)?
+        let .Some(nics) = read_nics() else { assert false; return }
+        assert !(nics[0].up ?? true) && (nics[1].up ?? false)
+        assert (nics[0].id.index ?? 0) == 2
+        std.sys.write_text("/sys/class/net/wlan0/carrier", "0\n")?
+        std.sys.write_text("/sys/class/net/eth0/flags", "0x9\n")?
+        let .Some(changed) = read_nics() else { assert false; return }
+        assert changed.len() == 1 && !(changed[0].up ?? true)
+    }
+}

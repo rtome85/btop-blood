@@ -10,8 +10,10 @@ priv fn fixture() -> State {
             cache: .Some(2 * 1024 * 1024 * 1024), swap_total: .Some(0), swap_free: .Some(0), swap_used: .Some(0)
         },
         procs: [Process { pid: 42, name: "worker", state: "S", ticks: 150, started: 500, rss: 16384, cpu: .Some(250) }],
+        nics: [Nic { id: NicId { name: "eth0", index: .Some(2) }, up: .Some(true), rx: 1048576, tx: 2048 }],
         net_ok: true, rx_rate: .Some(4096), tx_rate: .Some(1024)
     }
+    state.shown = .Some(NicId { name: "eth0", index: .Some(2) })
     state.history = [
         Point { at: 1000000000, value: .Some(100) },
         Point { at: 2000000000, span: 1000000000, value: .Some(800) },
@@ -53,12 +55,9 @@ test "process stat accepts parentheses and spaces in command names" {
     assert !escaped.name.contains("\x1b")
 }
 
-test "memory and network parsers tolerate spacing and omit loopback" {
+test "memory parser tolerates spacing and units format" {
     assert (mem_value("MemTotal:  100 kB\nMemAvailable:\t25 kB\n", "MemAvailable:") ?? 0) == 25600
     assert mem_value("MemTotal: 100 kB", "Missing:").is_none()
-    let net = parse_net("  lo: 999 0 0 0 0 0 0 0 999\neth0: 100 0 0 0 0 0 0 0 200\nwlan0: 50 0 0 0 0 0 0 0 60\nbroken")
-    assert net.rx == 150
-    assert net.tx == 260
     assert human(1024) == "1.0 KiB"
     assert percent(425) == "42.5%"
 }
@@ -105,7 +104,7 @@ test "sampling computes deltas, detects PID reuse and skips vanished processes" 
         std.sys.Fs.make_dir_all("/proc/net")?
         std.sys.write_text("/proc/stat", "cpu 500 0 200 500 0 0 0 0\ncpu0 200 0 100 200 0 0 0 0\ncpu1 300 0 100 300 0 0 0 0\n")?
         std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\nMemAvailable: 25 kB\nSwapTotal: 0 kB\n")?
-        std.sys.write_text("/proc/net/dev", "eth0: 2000 0 0 0 0 0 0 0 1000\n")?
+        std.sys.write_text("/proc/net/dev", "eth0: 2000 0 0 0 0 0 0 0 1000 0 0 0 0 0 0 0\n")?
         let stat = "42 (worker) S 1 1 1 0 -1 0 0 0 0 0 120 30 0 0 20 0 1 0 500 8192 4"
         std.sys.write_text("/proc/42/stat", stat)?
         std.sys.write_text("/proc/43/stat", stat.replace("42 (", "43 ("))?
@@ -125,7 +124,7 @@ test "sampling computes deltas, detects PID reuse and skips vanished processes" 
         }
         assert next.mem.total == 102400
         assert (next.mem.available ?? 0) == 25600
-        assert next.net.rx == 2000
+        assert next.nics.len() == 1 && next.nics[0].rx == 2000 && next.nics[0].tx == 1000
         assert next.rx_rate.is_none()
     }
 }
@@ -390,7 +389,10 @@ test "resuming warms up instead of averaging the pause" {
     provide { std.sys.MemFs, Pages } {
         std.sys.Fs.make_dir_all("/proc/net")?
         std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
-        std.sys.write_text("/proc/net/dev", "eth0: 100 0 0 0 0 0 0 0 100\n")?
+        std.sys.Fs.make_dir_all("/sys/class/net/eth0")?
+        std.sys.write_text("/sys/class/net/eth0/flags", "0x1003\n")?
+        std.sys.write_text("/sys/class/net/eth0/operstate", "up\n")?
+        std.sys.write_text("/proc/net/dev", "eth0: 100 0 0 0 0 0 0 0 100 0 0 0 0 0 0 0\n")?
         proc_fixture(100)?
         let state = State {}
         refresh(mut state)?
@@ -399,7 +401,7 @@ test "resuming warms up instead of averaging the pause" {
         assert state.paused && !state.rebase
         let _ = handle(mut state, .Key { code: ' ', mods: 0, kind: terminal.KEY_PRESS }, 7)
         assert !state.paused && state.rebase
-        std.sys.write_text("/proc/net/dev", "eth0: 9000 0 0 0 0 0 0 0 9000\n")?
+        std.sys.write_text("/proc/net/dev", "eth0: 9000 0 0 0 0 0 0 0 9000 0 0 0 0 0 0 0\n")?
         proc_fixture(900)?
         refresh(mut state)?
         assert !state.rebase

@@ -1,0 +1,188 @@
+namespace btop
+
+// An interface is its name plus, where sysfs reports it, its kernel index.
+pub struct NicId { pub name: str, pub index: Option<u64> = .None }
+
+// Cumulative byte counters for one interface. `up` is absent when sysfs does not say.
+pub struct Nic { pub id: NicId, pub up: Option<bool> = .None, pub rx: u64 = 0, pub tx: u64 = 0 }
+
+// A usable default route.
+pub struct Route { pub name: str, pub metric: u64 }
+
+// What the selected interface's readout and history follow after one sample. `reset` means
+// the history so far belongs to another interface or an earlier counter.
+pub struct Traffic {
+    pub shown: Option<NicId> = .None, pub reset: bool = false,
+    pub rx_rate: Option<u64> = .None, pub tx_rate: Option<u64> = .None
+}
+
+priv const NET_LIMIT: u64 = 262144
+priv const ROUTE_LIMIT: u64 = 1048576
+priv const ATTRIBUTE_LIMIT: u64 = 4096
+
+// Flags from <linux/route.h> and <linux/if.h>.
+priv const RTF_UP: u64 = 0x1
+priv const RTF_REJECT: u64 = 0x200
+priv const IFF_UP: u64 = 0x1
+priv const IFF_LOOPBACK: u64 = 0x8
+
+// An index that sysfs did not report cannot prove that two names differ.
+pub fn same_nic(a: NicId, b: NicId) -> bool {
+    if a.name != b.name { return false }
+    if a.index is .Some(x) { if b.index is .Some(y) { return x == y } }
+    true
+}
+
+pub fn same_choice(a: Option<NicId>, b: Option<NicId>) -> bool {
+    if a is .Some(x) {
+        if b is .Some(y) { same_nic(x, y) } else { false }
+    } else {
+        b.is_none()
+    }
+}
+
+pub fn find_nic(nics: Vec<Nic>, id: NicId) -> Option<u64> {
+    for i in 0..nics.len() { if same_nic(nics[i].id, id) { return .Some(i) } }
+    .None
+}
+
+priv fn whole(s: str, radix: u8) -> Option<u64> {
+    let parsed: Option<u64> = try std.num.parse_u64_radix(s, radix)
+    parsed
+}
+
+// `name: rx_bytes .. (8 columns) tx_bytes .. (8 columns)`. Rows that do not parse are
+// dropped rather than read as zero.
+pub fn parse_nics(text: str) -> Vec<Nic> {
+    let out: Vec<Nic> = []
+    for line in text.lines() {
+        let pair = line.split(":")
+        if pair.len() != 2 { continue }
+        let name = pair[0].trim()
+        if name == "" || name == "lo" || name == "." || name == ".." || name.contains("/") { continue }
+        let f = std.text.split_whitespace(pair[1])
+        if f.len() < 16 { continue }
+        let .Some(rx) = whole(f[0], 10) else { continue }
+        let .Some(tx) = whole(f[8], 10) else { continue }
+        out.push(Nic { id: NicId { name: name.clone() }, rx, tx })
+    }
+    out.sort_by { a, b => a.id.name.cmp(b.id.name) }
+    move out
+}
+
+priv fn usable(flags: u64) -> bool { (flags & RTF_UP) != 0 && (flags & RTF_REJECT) == 0 }
+
+// Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT
+pub fn parse_routes4(text: str) -> Vec<Route> {
+    let out: Vec<Route> = []
+    for line in text.lines() {
+        let f = std.text.split_whitespace(line)
+        if f.len() != 11 || f[1] != "00000000" || f[7] != "00000000" { continue }
+        let .Some(flags) = whole(f[3], 16) else { continue }
+        let .Some(metric) = whole(f[6], 10) else { continue }
+        if usable(flags) { out.push(Route { name: f[0].clone(), metric }) }
+    }
+    move out
+}
+
+// dest prefix source prefix next_hop metric refcnt use flags iface
+pub fn parse_routes6(text: str) -> Vec<Route> {
+    let out: Vec<Route> = []
+    for line in text.lines() {
+        let f = std.text.split_whitespace(line)
+        if f.len() != 10 || f[0] != "00000000000000000000000000000000" || f[1] != "00" { continue }
+        let .Some(metric) = whole(f[5], 16) else { continue }
+        let .Some(flags) = whole(f[8], 16) else { continue }
+        if usable(flags) { out.push(Route { name: f[9].clone(), metric }) }
+    }
+    move out
+}
+
+priv fn best_route(nics: Vec<Nic>, routes: Vec<Route>) -> Option<NicId> {
+    let best: Option<u64> = .None
+    let chosen: Option<NicId> = .None
+    // `nics` is in name order, so the first of equal metrics wins the tie.
+    for nic in nics {
+        if nic.up is .Some(up) { if !up { continue } }
+        for route in routes {
+            if route.name != nic.id.name { continue }
+            let better = if best is .Some(metric) { route.metric < metric } else { true }
+            if better { best = .Some(route.metric); chosen = .Some(nic.id.clone()) }
+        }
+    }
+    move chosen
+}
+
+// A best-effort heuristic, not policy routing: the lowest-metric IPv4 default route, then
+// IPv6, then the first interface reported up.
+pub fn auto_nic(nics: Vec<Nic>, v4: Vec<Route>, v6: Vec<Route>) -> Option<NicId> {
+    if best_route(nics, v4) is .Some(id) { return .Some(id.clone()) }
+    if best_route(nics, v6) is .Some(id) { return .Some(id.clone()) }
+    for nic in nics {
+        if nic.up is .Some(up) { if up { return .Some(nic.id.clone()) } }
+    }
+    .None
+}
+
+priv fn attribute(name: str, file: str) -> Option<str> needs { std.sys.Fs } {
+    let text: Option<str> = try read_bounded("/sys/class/net/$name/$file", ATTRIBUTE_LIMIT)
+    let .Some(value) = text else { return .None }
+    .Some(value.trim().clone())
+}
+
+// Administratively up and not reported down. Tunnels and USB links often say "unknown".
+priv fn link_up(name: str, flags: u64) -> Option<bool> needs { std.sys.Fs } {
+    if (flags & IFF_UP) == 0 { return .Some(false) }
+    let .Some(state) = attribute(name, "operstate") else { return .None }
+    if state != "up" && state != "unknown" { return .Some(false) }
+    // Reading carrier fails on interfaces that cannot report it.
+    if attribute(name, "carrier") is .Some(carrier) { if carrier == "0" { return .Some(false) } }
+    .Some(true)
+}
+
+// Absent when the counters cannot be read; missing sysfs attributes only leave fields unknown.
+pub fn read_nics() -> Option<Vec<Nic>> needs { std.sys.Fs } {
+    let read: Option<std.bytes.Bytes> = try read_bytes("/proc/net/dev", NET_LIMIT)
+    let .Some(bytes) = move read else { return .None }
+    let out: Vec<Nic> = []
+    for nic in parse_nics(std.bytes.Bytes.into_str_lossy(move bytes)) {
+        let name = nic.id.name.clone()
+        let flags: Option<u64> = if attribute(name, "flags") is .Some(text) {
+            if text.starts_with("0x") { whole(text[2..text.len()], 16) } else { .None }
+        } else {
+            .None
+        }
+        if flags is .Some(value) { if (value & IFF_LOOPBACK) != 0 { continue } }
+        let index: Option<u64> = if attribute(name, "ifindex") is .Some(text) { whole(text, 10) } else { .None }
+        let up: Option<bool> = if flags is .Some(value) { link_up(name, value) } else { .None }
+        out.push(Nic { id: NicId { name: move name, index }, up, rx: nic.rx, tx: nic.tx })
+    }
+    .Some(move out)
+}
+
+// An unreadable or oversized table contributes no routes.
+pub fn routes(path: str, parse: fn(str) -> Vec<Route>) -> Vec<Route> needs { std.sys.Fs } {
+    let text: Option<str> = try read_bounded(path, ROUTE_LIMIT)
+    let .Some(table) = text else { return [] }
+    parse(table)
+}
+
+// `wanted` is the interface to show from now on. A failed counter read leaves the choice
+// and history alone, so the outage shows as a gap.
+pub fn follow(before: Snapshot, now: Snapshot, shown: Option<NicId>, wanted: Option<NicId>, rebase: bool) -> Traffic {
+    if !now.net_ok { return Traffic { shown: shown.clone() } }
+    let out = Traffic { shown: wanted.clone() }
+    if !same_choice(shown, wanted) { out.reset = true; return move out }
+    let .Some(id) = wanted else { return move out }
+    if !before.net_ok { return move out }
+    let .Some(current) = find_nic(now.nics, id) else { return move out }
+    let .Some(prior) = find_nic(before.nics, id) else { return move out }
+    let a = before.nics[prior]
+    let b = now.nics[current]
+    if b.rx < a.rx || b.tx < a.tx { out.reset = true; return move out }
+    if rebase { return move out }
+    let elapsed = delta(now.at, before.at)
+    out.rx_rate = rate(b.rx, a.rx, elapsed)
+    out.tx_rate = rate(b.tx, a.tx, elapsed)
+    move out
+}
