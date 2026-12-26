@@ -1,0 +1,109 @@
+namespace btop
+
+pub struct State {
+    pub data: Snapshot = Snapshot {}, pub history: Vec<u64> = [],
+    pub host: str = "localhost", pub model: str = "CPU", pub sort: u64 = 0,
+    pub offset: u64 = 0, pub paused: bool = false, pub help: bool = false
+}
+
+pub fn refresh(mut state: State) needs { std.sys.Fs, Pages } fails { std.sys.IoError, std.Malformed } {
+    let next = sample(state.data)?
+    state.data = move next
+    sort_processes(mut state.data, state.sort)
+    state.history.push(state.data.cpus[0].usage)
+    if state.history.len() > 180 { state.history = state.history.slice(state.history.len() - 180, state.history.len()) }
+}
+
+pub fn handle(mut state: State, ev: terminal.Event, visible_rows: u64) -> bool {
+    state.offset = std.num.min(state.offset, delta(state.data.procs.len(), visible_rows))
+    if ev is .Key { code, mods, kind, .. } {
+        if kind == terminal.KEY_RELEASE { return false }
+        if ev.types('q') || (code == 'c' && (mods & terminal.MOD_CTRL) != 0) { return true }
+        if ev.types(' ') { state.paused = !state.paused }
+        if ev.types('?') { state.help = !state.help }
+        if code == terminal.KEY_ESCAPE { state.help = false }
+        if ev.types('c') { state.sort = 0; state.offset = 0 }
+        if ev.types('m') { state.sort = 1; state.offset = 0 }
+        if ev.types('n') { state.sort = 2; state.offset = 0 }
+        if code == terminal.KEY_DOWN || ev.types('j') { state.offset = std.num.min(state.offset + 1, delta(state.data.procs.len(), visible_rows)) }
+        if code == terminal.KEY_UP || ev.types('k') { state.offset = delta(state.offset, 1) }
+        sort_processes(mut state.data, state.sort)
+    }
+    false
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, Pages } {
+        let args = std.os.args()
+        if args.len() > 1 || (args.len() == 1 && args[0] != "--once" && args[0] != "--help") {
+            std.sys.Stdio.eprintln("btop-blood: expected no arguments, --once, or --help")
+            return 1
+        }
+        if args.len() == 1 && args[0] == "--help" {
+            std.sys.Stdio.eprintln("btop-blood [--once | --help]\nq quit · space pause · c/m/n sort · j/k or arrows scroll · ? help")
+            return 0
+        }
+        let state = State {}
+        state.host = terminal.sanitize_visible((std.sys.Fs.read_text("/proc/sys/kernel/hostname") ?? "localhost").trim())
+        for line in (std.sys.Fs.read_text("/proc/cpuinfo") ?? "").lines() {
+            if line.starts_with("model name") {
+                let parts = line.split(":")
+                if parts.len() >= 2 { state.model = terminal.sanitize_visible(parts[1].trim()); break }
+            }
+        }
+        let loaded: Option<()> = try refresh(mut state)
+        if loaded.is_none() {
+            std.sys.Stdio.eprintln("btop-blood: cannot read Linux /proc system metrics")
+            return 1
+        }
+        if args.len() == 1 {
+            std.sys.Clock.sleep(std.time.millis(250))
+            let ready: Option<()> = try refresh(mut state)
+            if ready.is_none() { return 1 }
+            let screen = terminal.Screen.from_caps(terminal.caps_for("xterm-256color", "truecolor", .None, .None), .Dark, 120, 40)
+            draw(mut screen.grid, state)
+            for row in 0..screen.grid.rows {
+                let line: str = ""
+                for col in 0..screen.grid.cols { line.push(terminal.cell_text(screen.grid, col, row)) }
+                let wrote = try std.sys.Stdio.write_out("$line\n")
+                if wrote is .Err(_) { return 1 }
+            }
+            return 0
+        }
+        let host = terminal.Host.open_options(.{ mouse: false })
+        defer { let _ = terminal.Host.close(move host) }
+        if !host.is_tty() {
+            std.sys.Stdio.eprintln("btop-blood: interactive terminal required; use --once for a snapshot")
+            return 1
+        }
+        let size = host.size()
+        let screen = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+        let buffer: [u8; 4096] = [0; 4096]
+        let due = host.now() + 1_000_000_000
+        let revision: u64 = 0
+        loop {
+            let now = host.now()
+            if now >= due {
+                if !state.paused {
+                    let result: Option<()> = try refresh(mut state)
+                    if result.is_none() { return 1 }
+                }
+                due = now + 1_000_000_000
+            }
+            draw(mut screen.grid, state)
+            revision += 1
+            let bytes = screen.present(revision)
+            if !host.show(mut screen, bytes) { return 1 }
+            let deadline = screen.wait_deadline(due)
+            host.sync_input_deadline(deadline)
+            let count = host.read(deadline, mut buffer)
+            if count < 0 { return 1 }
+            screen.keys_from_host(host)
+            loop {
+                let ev = screen.read_event(buffer[0..count.to_u64()])
+                if ev is .None { break }
+                if handle(mut state, ev, process_capacity(screen.grid.rows)) { return 0 }
+            }
+        }
+    }
+}

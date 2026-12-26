@@ -1,0 +1,129 @@
+namespace btop
+
+@derive(Copy)
+pub struct Cpu { pub total: u64 = 0, pub idle: u64 = 0, pub usage: u64 = 0 }
+
+pub struct Process {
+    pub pid: u64, pub name: str, pub state: str, pub ticks: u64,
+    pub started: u64, pub rss: u64, pub cpu: u64 = 0
+}
+
+@derive(Copy)
+pub struct Net { pub rx: u64 = 0, pub tx: u64 = 0 }
+
+pub struct Snapshot {
+    pub cpus: Vec<Cpu> = [], pub procs: Vec<Process> = [],
+    pub memory: u64 = 0, pub available: u64 = 0,
+    pub swap: u64 = 0, pub swap_free: u64 = 0,
+    pub net: Net = Net {}, pub net_ok: bool = false,
+    pub rx_rate: u64 = 0, pub tx_rate: u64 = 0,
+    pub at: u64 = 0, pub uptime: u64 = 0, pub load: str = "unavailable"
+}
+
+pub extern service Pages { fn getpagesize() -> i32 = "getpagesize" }
+
+pub fn number(s: str) -> u64 { std.num.parse_u64(s) ?? 0 }
+
+pub fn delta(now: u64, before: u64) -> u64 { if now >= before { now - before } else { 0 } }
+
+pub fn ratio(part: u64, total: u64) -> u64 {
+    if total == 0 { 0 } else { (part.to_f64() / total.to_f64() * 1000.0).to_u64() }
+}
+
+pub fn parse_cpus(text: str) -> Vec<Cpu> {
+    let out: Vec<Cpu> = []
+    for line in text.lines() {
+        let fields = std.text.split_whitespace(line)
+        if fields.len() < 5 || !fields[0].starts_with("cpu") { continue }
+        let total: u64 = 0
+        // Linux guest times are already included in user/nice; count only the first eight fields.
+        for i in 1..std.num.min(fields.len(), 9) { total += number(fields[i]) }
+        out.push(Cpu { total, idle: number(fields[4]) + (if fields.len() > 5 { number(fields[5]) } else { 0 }) })
+    }
+    out
+}
+
+pub fn mem_value(text: str, key: str) -> u64 {
+    for line in text.lines() {
+        let fields = std.text.split_whitespace(line)
+        if fields.len() >= 2 && fields[0] == key { return number(fields[1]) * 1024 }
+    }
+    0
+}
+
+pub fn parse_net(text: str) -> Net {
+    let net = Net {}
+    for line in text.lines() {
+        let pair = line.split(":")
+        if pair.len() != 2 || pair[0].trim() == "lo" { continue }
+        let f = std.text.split_whitespace(pair[1])
+        if f.len() >= 9 { net.rx += number(f[0]); net.tx += number(f[8]) }
+    }
+    net
+}
+
+pub fn parse_process(text: str, page_size: u64) -> Option<Process> {
+    let open = text.find("(") ?? return .None
+    let close = std.text.rfind(text, ")") ?? return .None
+    if close <= open || close + 2 >= text.len() { return .None }
+    let pid = std.num.parse_u64(text[0..open].trim()) ?? return .None
+    let f = std.text.split_whitespace(text[close + 1..text.len()])
+    if f.len() < 22 { return .None }
+    let rss = std.num.parse_u64(f[21]) ?? 0
+    .Some(Process {
+        pid, name: terminal.sanitize_visible(text[open + 1..close]), state: f[0].clone(),
+        ticks: number(f[11]) + number(f[12]), started: number(f[19]), rss: rss * page_size
+    })
+}
+
+pub fn sample(previous: Snapshot) -> Snapshot needs { std.sys.Fs, Pages } fails { std.sys.IoError, std.Malformed } {
+    let next = Snapshot { at: std.perf.now_ns() }
+    next.cpus = parse_cpus(std.sys.Fs.read_text("/proc/stat")?)
+    let mem = std.sys.Fs.read_text("/proc/meminfo")?
+    next.memory = mem_value(mem, "MemTotal:")
+    if next.cpus.is_empty() || next.memory == 0 { fail std.Malformed { at: 0 } }
+    next.available = std.num.min(next.memory, mem_value(mem, "MemAvailable:"))
+    next.swap = mem_value(mem, "SwapTotal:")
+    next.swap_free = std.num.min(next.swap, mem_value(mem, "SwapFree:"))
+    next.load = (std.sys.Fs.read_text("/proc/loadavg") ?? "unavailable").trim()
+    let up = std.text.split_whitespace(std.sys.Fs.read_text("/proc/uptime") ?? "0")
+    if up.len() > 0 { next.uptime = (std.num.parse_f64(up[0]) ?? 0.0).to_u64() }
+    let network: Option<str> = try std.sys.Fs.read_text("/proc/net/dev")
+    if network is .Some(text) { next.net = parse_net(text); next.net_ok = true }
+    let elapsed = delta(next.at, previous.at)
+    if previous.at > 0 && elapsed > 0 && previous.net_ok && next.net_ok {
+        next.rx_rate = (delta(next.net.rx, previous.net.rx).to_f64() * 1_000_000_000.0 / elapsed.to_f64()).to_u64()
+        next.tx_rate = (delta(next.net.tx, previous.net.tx).to_f64() * 1_000_000_000.0 / elapsed.to_f64()).to_u64()
+    }
+    for i in 0..std.num.min(next.cpus.len(), previous.cpus.len()) {
+        let total = delta(next.cpus[i].total, previous.cpus[i].total)
+        next.cpus[i].usage = std.num.min(1000, ratio(delta(total, delta(next.cpus[i].idle, previous.cpus[i].idle)), total))
+    }
+    let old: Map<u64, (u64, u64)> = Map.new()
+    for p in previous.procs { old.insert(p.pid, (p.started, p.ticks)) }
+    let total_delta = if previous.cpus.len() > 0 && next.cpus.len() > 0 { delta(next.cpus[0].total, previous.cpus[0].total) } else { 0 }
+    let page_bytes = Pages.getpagesize()
+    if page_bytes <= 0 { fail std.Malformed { at: 0 } }
+    let page_size = page_bytes.to_u64()
+    for entry in std.sys.Fs.list("/proc")? {
+        if (std.num.parse_u64(entry.name) ?? 0) == 0 { continue }
+        // Processes can exit or become unreadable between listing and reading.
+        let text = std.sys.Fs.read_text("/proc/${entry.name}/stat") ?? continue
+        let .Some(proc) = parse_process(text, page_size) else { continue }
+        if old.lookup(proc.pid) is .Some(prior) {
+            if prior.0 == proc.started { proc.cpu = ratio(delta(proc.ticks, prior.1) * (next.cpus.len() - 1), total_delta) }
+        }
+        next.procs.push(move proc)
+    }
+    move next
+}
+
+pub fn sort_processes(mut data: Snapshot, mode: u64) {
+    if mode == 1 {
+        data.procs.sort_by { a, b => if a.rss == b.rss { a.pid.cmp(b.pid) } else { b.rss.cmp(a.rss) } }
+    } else if mode == 2 {
+        data.procs.sort_by { a, b => if a.name == b.name { a.pid.cmp(b.pid) } else { a.name.cmp(b.name) } }
+    } else {
+        data.procs.sort_by { a, b => if a.cpu == b.cpu { a.pid.cmp(b.pid) } else { b.cpu.cmp(a.cpu) } }
+    }
+}

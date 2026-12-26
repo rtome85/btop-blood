@@ -1,0 +1,7 @@
+Package {
+    name: "btop"
+    version: "0.1.0"
+    entry: "btop.main"
+    ffi: Ffi { symbols: ["getpagesize"] }
+    deps: [Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }]
+}

@@ -1,0 +1,127 @@
+# btop / blood
+
+A btop-inspired, read-only Linux system monitor written in Blood. Live CPU
+history and per-core meters, memory and swap, aggregate network traffic, and a
+scrollable process table, with a dark palette and rounded panels.
+
+The current executable is the initial monitor. The three Pen designs below
+are proposals for the next version; their additional controls and sensors
+are not implemented yet.
+
+## Run
+
+Requires Linux with `/proc`, Blood 0.0.23, Clang 16+, and Make. Python 3 is
+used only by the PTY smoke test. This workspace already has the compiler in
+`.blood/`; for a fresh checkout, follow [Blood setup](#blood-setup) first.
+
+```sh
+make run
+```
+
+Or build and launch separately:
+
+```sh
+make
+./btop-blood
+```
+
+Use a terminal of at least **80 × 24** cells. Resizing is automatic; smaller
+windows show a resize prompt. For a plain, non-interactive 120 × 40 snapshot:
+
+```sh
+./btop-blood --once
+```
+
+`./btop-blood --help` prints the controls. The app samples once per second and
+restores terminal settings on quit and termination signals.
+
+## Keys
+
+| Key | Action |
+| --- | --- |
+| `q`, Ctrl-C | Quit |
+| Space | Pause or resume sampling |
+| `c` / `m` / `n` | Sort processes by CPU / resident memory / name |
+| ↑ / ↓, `k` / `j` | Scroll processes |
+| `?` | Toggle help |
+| Esc | Close help |
+
+## Metrics
+
+- CPU uses deltas from `/proc/stat`, counting iowait as idle and excluding the
+  duplicate guest counters. History retains up to 180 samples; the graph shows
+  the most recent samples that fit. Short windows show fewer per-core meters.
+- Process CPU uses one core as 100%, so multithreaded processes may exceed 100%.
+  PID start times prevent spikes from PID reuse. Resident memory uses the OS
+  page size. Exited, inaccessible, or malformed process entries are skipped.
+- Memory used is total minus `MemAvailable`. Values use binary units.
+- Network rates use actual elapsed monotonic time and sum all interfaces except
+  loopback. Bridges, tunnels, and virtual interfaces can count the same traffic
+  more than once. Missing network data is shown as unavailable.
+- Metrics reflect the available Linux `/proc` namespace. Containers may expose
+  host-wide CPU/memory alongside a restricted process list. No data is sent
+  anywhere, and the monitor never signals or modifies processes.
+
+## Verify
+
+```sh
+make test
+make check
+```
+
+Blood tests cover parsing, CPU accounting, PID reuse, memory, network counters,
+keyboard handling, sorting, and rendering at several sizes. The Python PTY test
+checks raw mode, resizing, pause/help, and restoration after `q`, Ctrl-C, and
+SIGTERM. `make check` runs Blood check and lint.
+
+The only dependency is Blood's first-party `terminal` package (plus its
+transitive `ansi` and `ui.tokens` packages), pinned by `package.lock`.
+
+## Blood setup
+
+The local compiler and generated executable are excluded from Git. From the
+repository root, download and inspect the official installer, then install
+the pinned version locally:
+
+```sh
+curl -fL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh -o /tmp/blood-install.sh
+less /tmp/blood-install.sh
+sh /tmp/blood-install.sh --version 0.0.23 --root "$PWD/.blood"
+```
+
+The installer verifies the release archive's SHA-256 checksum. The
+[0.0.23 release](https://github.com/anomalyco/blood/releases/tag/v0.0.23)
+lists supported hosts and downloads. To use the compiler directly:
+
+```sh
+export PATH="$PWD/.blood/bin:$PATH"
+```
+
+If Blood is already on your PATH, use `make BLOOD=blood run` instead.
+
+The bundled [Blood skill](.blood/default/share/skill/SKILL.md) and its references
+are available offline. Use `blood test` while editing; finish with `blood check`,
+`blood lint`, and `blood build`. Blood keeps its compiler/package caches outside
+the checkout; a fresh user cache requires network access to fetch the locked
+terminal packages.
+
+## Design proposals
+
+The editable [Pen document](btop-variants.pen) contains three directions based
+on the btop reference. [Compare them in the PDF](design-previews/comparison.pdf).
+
+| Variant | Direction | Preview |
+| --- | --- | --- |
+| Classic+ | Familiar btop layout, dense telemetry, aligned process columns | [PNG](design-previews/classic-plus.png) |
+| Signal | Larger history graphs, hardware rail, top-process summary | [PNG](design-previews/signal.png) |
+| Process Lab | Process workspace with a selected-process inspector | [PNG](design-previews/process-lab.png) |
+
+These are static concepts with illustrative telemetry. Disk/GPU/temperature
+readings, filtering, row selection, tree mode, and the inspector shown in the
+designs are future work. The executable currently supports the keys documented
+above, and no design direction has been implemented yet.
+
+## Limitations
+
+This first version omits disk/GPU sensors, filtering, and process control.
+Blood is pre-alpha; compiler compatibility may change before 1.0.

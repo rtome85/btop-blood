@@ -1,0 +1,161 @@
+namespace btop
+
+priv fn fixture() -> State {
+    let state = State { host: "test-host", model: "Test CPU" }
+    state.data = Snapshot {
+        cpus: [Cpu { usage: 425 }, Cpu { usage: 320 }, Cpu { usage: 530 }],
+        memory: 16 * 1024 * 1024 * 1024, available: 8 * 1024 * 1024 * 1024,
+        procs: [Process { pid: 42, name: "worker", state: "S", ticks: 150, started: 500, rss: 16384, cpu: 250 }],
+        net_ok: true, rx_rate: 4096, tx_rate: 1024
+    }
+    state.history = [100, 800, 425]
+    move state
+}
+
+priv fn grid_text(g: terminal.Grid) -> str {
+    let out: str = ""
+    for row in 0..g.rows {
+        for col in 0..g.cols { out.push(terminal.cell_text(g, col, row)) }
+        out.push("\n")
+    }
+    move out
+}
+
+test "CPU excludes guest time and treats iowait as idle" {
+    let cpus = parse_cpus("cpu 100 10 20 200 30 4 5 6 50 3\ncpu0 20 0 5 40 1 0 0 0\nintr 12\n")
+    assert cpus.len() == 2
+    assert cpus[0].total == 375
+    assert cpus[0].idle == 230
+    assert delta(2, 5) == 0
+    assert ratio(1, 0) == 0
+    assert ratio(1, 4) == 250
+}
+
+test "process stat accepts parentheses and spaces in command names" {
+    let text = "42 (worker (pool)) S 1 1 1 0 -1 0 0 0 0 0 120 30 0 0 20 0 1 0 500 8192 4"
+    let .Some(proc) = parse_process(text, 4096) else { assert false; return }
+    assert proc.pid == 42
+    assert proc.name == "worker (pool)"
+    assert proc.ticks == 150
+    assert proc.started == 500
+    assert proc.rss == 16384
+    assert parse_process("42 (short) S", 4096).is_none()
+    assert parse_process("no parentheses", 4096).is_none()
+    let .Some(escaped) = parse_process(text.replace("pool", "\x1b[2Jpool"), 4096) else { assert false; return }
+    assert !escaped.name.contains("\x1b")
+}
+
+test "memory and network parsers tolerate spacing and omit loopback" {
+    assert mem_value("MemTotal:  100 kB\nMemAvailable:\t25 kB\n", "MemAvailable:") == 25600
+    assert mem_value("MemTotal: 100 kB", "Missing:") == 0
+    let net = parse_net("  lo: 999 0 0 0 0 0 0 0 999\neth0: 100 0 0 0 0 0 0 0 200\nwlan0: 50 0 0 0 0 0 0 0 60\nbroken")
+    assert net.rx == 150
+    assert net.tx == 260
+    assert human(1024) == "1.0 KiB"
+    assert percent(425) == "42.5%"
+}
+
+test "dashboard renders panels at wide and minimum sizes and handles resize" {
+    let state = fixture()
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+    draw(mut screen.grid, state)
+    let wide = grid_text(screen.grid)
+    assert wide.contains("cpu") && wide.contains("memory") && wide.contains("network")
+    assert wide.contains("processes") && wide.contains("worker") && wide.contains("42.5%")
+    assert screen.present(1) > 0
+    screen.fit(80, 24)
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("worker")
+    screen.fit(40, 10)
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("Resize")
+}
+
+test "keys pause sort scroll help and quit, ignoring key releases" {
+    let state = fixture()
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+    screen.keys_from_start()
+    let _ = handle(mut state, screen.read_event_at(b" m?jq", 1), 7)
+    assert state.paused
+    let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
+    assert state.sort == 1
+    let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
+    assert state.help
+    let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
+    assert state.offset == 0
+    assert handle(mut state, screen.read_event_at(b"", 1), 7)
+    assert !handle(mut state, .Key { code: 'q', mods: 0, kind: terminal.KEY_RELEASE }, 7)
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("keys & metrics")
+}
+
+test "sampling computes deltas, detects PID reuse and skips vanished processes" {
+    provide { std.sys.MemFs, Pages } {
+        std.sys.Fs.make_dir_all("/proc/42")?
+        std.sys.Fs.make_dir_all("/proc/43")?
+        std.sys.Fs.make_dir_all("/proc/44")?
+        std.sys.Fs.make_dir_all("/proc/net")?
+        std.sys.write_text("/proc/stat", "cpu 500 0 200 500 0 0 0 0\ncpu0 200 0 100 200\ncpu1 300 0 100 300\n")?
+        std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\nMemAvailable: 25 kB\nSwapTotal: 0 kB\n")?
+        std.sys.write_text("/proc/net/dev", "eth0: 2000 0 0 0 0 0 0 0 1000\n")?
+        let stat = "42 (worker) S 1 1 1 0 -1 0 0 0 0 0 120 30 0 0 20 0 1 0 500 8192 4"
+        std.sys.write_text("/proc/42/stat", stat)?
+        std.sys.write_text("/proc/43/stat", stat.replace("42 (", "43 ("))?
+        let previous = Snapshot {
+            at: 1, cpus: [Cpu { total: 1000, idle: 400 }, Cpu {}, Cpu {}],
+            procs: [
+                Process { pid: 42, name: "old", state: "S", ticks: 100, started: 500, rss: 0 },
+                Process { pid: 43, name: "reused", state: "S", ticks: 100, started: 1, rss: 0 }
+            ]
+        }
+        let next = sample(previous)?
+        assert next.cpus[0].usage == 500
+        assert next.procs.len() == 2
+        for p in next.procs {
+            assert p.rss > 0
+            if p.pid == 42 { assert p.cpu == 500 } else { assert p.cpu == 0 }
+        }
+        assert next.memory == 102400
+        assert next.available == 25600
+        assert next.net.rx == 2000
+        assert next.rx_rate == 0
+    }
+}
+
+test "process sorting orders CPU memory and names independently" {
+    let state = fixture()
+    state.data.procs.push(Process { pid: 7, name: "alpha", state: "R", ticks: 0, started: 1, rss: 65536, cpu: 100 })
+    sort_processes(mut state.data, 0)
+    assert state.data.procs[0].pid == 42
+    sort_processes(mut state.data, 1)
+    assert state.data.procs[0].pid == 7
+    sort_processes(mut state.data, 2)
+    assert state.data.procs[0].name == "alpha"
+}
+
+
+test "scrolling stops at the last page and moves up immediately" {
+    let state = fixture()
+    for i in 0..30 {
+        state.data.procs.push(Process { pid: i + 100, name: "worker", state: "S", ticks: 0, started: 0, rss: 0 })
+    }
+    let visible = process_capacity(40)
+    assert visible == 18
+    for _ in 0..100 { let _ = handle(mut state, .Key { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS }, visible) }
+    assert state.offset == 13
+    state.offset = 30
+    let _ = handle(mut state, .Key { code: terminal.KEY_UP, mods: 0, kind: terminal.KEY_PRESS }, visible)
+    assert state.offset == 12
+}
+
+
+test "missing required CPU data fails before calculating process deltas" {
+    provide { std.sys.MemFs, Pages } {
+        std.sys.Fs.make_dir_all("/proc")?
+        std.sys.write_text("/proc/stat", "intr 123\n")?
+        std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
+        let previous = fixture()
+        let result: Option<Snapshot> = try sample(previous.data)
+        assert result.is_none()
+    }
+}

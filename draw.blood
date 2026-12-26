@@ -1,0 +1,157 @@
+namespace btop
+
+priv const BG: u32 = 0x0b1018
+priv const INK: u32 = 0xc6d2e0
+priv const MUTED: u32 = 0x71839b
+priv const CYAN: u32 = 0x59d8e6
+priv const GREEN: u32 = 0xa2e57b
+priv const PURPLE: u32 = 0xb7a1f1
+priv const GOLD: u32 = 0xf3cb78
+
+pub fn percent(tenths: u64) -> str { "${tenths / 10}.${tenths % 10}%" }
+
+pub fn human(bytes: u64) -> str {
+    let units = ["B", "KiB", "MiB", "GiB", "TiB"]
+    let value = bytes.to_f64()
+    let unit: u64 = 0
+    while value >= 1024.0 && unit < 4 { value /= 1024.0; unit += 1 }
+    let tenth = (value * 10.0).to_u64()
+    if unit == 0 { "$bytes B" } else { "${tenth / 10}.${tenth % 10} ${units[unit]}" }
+}
+
+pub fn pad(s: str, width: u64) -> str {
+    let out: str = ""
+    for _ in s.len()..width { out.push(" ") }
+    out.push(s)
+    move out
+}
+
+priv fn pen(color: u32) -> terminal.Style {
+    terminal.style_fg_bg(terminal.hex_color(color), terminal.hex_color(BG))
+}
+
+priv fn text(mut g: terminal.Grid, x: u64, y: u64, width: u64, s: str, color: u32) {
+    let _ = terminal.put_str_clipped(mut g, x, y, width, s, pen(color))
+}
+
+priv fn panel(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, title: str, color: u32) {
+    terminal.draw_box(mut g, terminal.rect(x, y, w, h), .Rounded, pen(color))
+    text(mut g, x + 2, y, delta(w, 4), " $title ", color)
+}
+
+priv fn meter(mut g: terminal.Grid, x: u64, y: u64, width: u64, usage: u64, color: u32) {
+    let filled = std.num.min(width, width * std.num.min(1000, usage) / 1000)
+    for i in 0..width { text(mut g, x + i, y, 1, if i < filled { "━" } else { "╌" }, if i < filled { color } else { 0x263344 }) }
+}
+
+priv fn graph(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, history: Vec<u64>) {
+    let count = std.num.min(w, history.len())
+    let glyphs = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
+    for col in 0..w {
+        let usage = if col + count >= w { history[history.len() - count + col + count - w] } else { 0 }
+        let level = std.num.min(1000, usage) * h * 8 / 1000
+        for row in 0..h {
+            let amount = std.num.min(8, delta(level, (h - row - 1) * 8))
+            text(mut g, x + col, y + row, 1, glyphs[amount], if row < h / 3 { GOLD } else { CYAN })
+        }
+    }
+}
+
+priv fn cpu_panel(mut g: terminal.Grid, s: State, h: u64) {
+    let w = g.cols
+    let split = w / 2
+    let usage = s.data.cpus[0].usage
+    panel(mut g, 1, 2, w - 2, h, "cpu · ${delta(s.data.cpus.len(), 1)} logical", CYAN)
+    text(mut g, 4, 3, split - 7, s.model, INK)
+    text(mut g, 4, 5, split - 8, "TOTAL  ${percent(usage)}", CYAN)
+    meter(mut g, 4, 6, split - 8, usage, CYAN)
+    graph(mut g, 4, 7, split - 8, h - 6, s.history)
+    let cores = delta(s.data.cpus.len(), 1)
+    let visible = std.num.min(cores, (h - 3) * 2)
+    let cw = (w - split - 5) / 2
+    for i in 0..visible {
+        let x = split + (i % 2) * cw
+        let y = 4 + i / 2
+        let core = s.data.cpus[i + 1].usage
+        text(mut g, x, y, 4, "${pad("$i", 2)}", MUTED)
+        meter(mut g, x + 3, y, delta(cw, 11), core, GREEN)
+        text(mut g, x + cw - 7, y, 7, pad(percent(core), 6), INK)
+    }
+    if visible < cores { text(mut g, split, 3, w - split - 4, "$visible of $cores cores shown", MUTED) }
+}
+
+priv fn memory_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
+    panel(mut g, x, y, w, h, "memory", PURPLE)
+    let used = delta(s.data.memory, s.data.available)
+    text(mut g, x + 2, y + 1, w - 4, "RAM  ${human(used)} / ${human(s.data.memory)}", INK)
+    meter(mut g, x + 2, y + 2, w - 4, ratio(used, s.data.memory), PURPLE)
+    text(mut g, x + 2, y + 3, w - 4, "available  ${human(s.data.available)}", MUTED)
+    let swap_used = delta(s.data.swap, s.data.swap_free)
+    if h > 5 { text(mut g, x + 2, y + 4, w - 4, "SWAP ${human(swap_used)} / ${human(s.data.swap)}", INK) }
+    if h > 6 { meter(mut g, x + 2, y + 5, w - 4, ratio(swap_used, s.data.swap), PURPLE) }
+    if h > 8 { text(mut g, x + 2, y + 7, w - 4, "used = total − available", MUTED) }
+}
+
+priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
+    panel(mut g, x, y, w, h, "network", GREEN)
+    if !s.data.net_ok { text(mut g, x + 2, y + 2, w - 4, "network data unavailable", MUTED); return }
+    text(mut g, x + 2, y + 1, w - 4, "↓  ${human(s.data.rx_rate)}/s", GREEN)
+    text(mut g, x + 2, y + 2, w - 4, "↑  ${human(s.data.tx_rate)}/s", CYAN)
+    text(mut g, x + 2, y + 3, w - 4, "RX total  ${human(s.data.net.rx)}", MUTED)
+    if h > 5 { text(mut g, x + 2, y + 4, w - 4, "TX total  ${human(s.data.net.tx)}", MUTED) }
+    if h > 7 { text(mut g, x + 2, y + 6, w - 4, "all interfaces · excludes lo", MUTED) }
+}
+
+priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
+    let sorts = ["cpu", "memory", "name"]
+    panel(mut g, x, y, w, h, "processes · ${s.data.procs.len()} · ${sorts[s.sort]} ↓", GOLD)
+    let command_width = w - 35
+    text(mut g, x + 2, y + 1, w - 4, "    PID  COMMAND", MUTED)
+    text(mut g, x + w - 23, y + 1, 21, " S    CPU%        MEM", MUTED)
+    let count = process_capacity(g.rows)
+    let start = std.num.min(s.offset, delta(s.data.procs.len(), count))
+    for i in 0..std.num.min(count, delta(s.data.procs.len(), start)) {
+        let p = s.data.procs[start + i]
+        let row = y + 2 + i
+        text(mut g, x + 2, row, 8, pad("${p.pid}", 7), MUTED)
+        text(mut g, x + 11, row, command_width, p.name, if i == 0 { GREEN } else { INK })
+        text(mut g, x + w - 23, row, 21, " ${p.state} ${pad(percent(p.cpu), 7)} ${pad(human(p.rss), 9)}", INK)
+    }
+}
+
+pub fn process_capacity(rows: u64) -> u64 {
+    delta(rows, std.num.clamp(rows / 3, 8, 14) + 9)
+}
+
+pub fn draw(mut g: terminal.Grid, s: State) {
+    terminal.clear(mut g)
+    terminal.clear_rect(mut g, terminal.rect(0, 0, g.cols, g.rows), pen(INK))
+    if g.cols < 80 || g.rows < 24 {
+        text(mut g, 1, 1, delta(g.cols, 2), "btop / blood", CYAN)
+        text(mut g, 1, 3, delta(g.cols, 2), "Resize to at least 80 × 24. Press q to quit.", INK)
+        return
+    }
+    text(mut g, 3, 0, 22, "▟ btop / blood", CYAN)
+    let hours = s.data.uptime / 3600
+    let minutes = (s.data.uptime % 3600) / 60
+    text(mut g, 25, 0, g.cols - 28, "${s.host}  ·  up ${hours}h ${minutes}m  ·  ${if s.paused { "PAUSED" } else { "LIVE · 1s" }}", MUTED)
+    let cpu_h = std.num.clamp(g.rows / 3, 8, 14)
+    cpu_panel(mut g, s, cpu_h)
+    let y = 3 + cpu_h
+    let h = g.rows - y - 3
+    let left = std.num.max(29, g.cols / 3)
+    let mem_h = std.num.min(10, h / 2)
+    memory_panel(mut g, s, 1, y, left, mem_h)
+    network_panel(mut g, s, 1, y + mem_h, left, h - mem_h)
+    process_panel(mut g, s, left + 2, y, g.cols - left - 3, h)
+    text(mut g, 3, g.rows - 2, g.cols - 6, "q quit  space pause  c cpu  m memory  n name  ↑↓ scroll  ? help", MUTED)
+    text(mut g, 3, g.rows - 1, g.cols - 6, "load ${s.data.load}", MUTED)
+    if s.help {
+        let x = (g.cols - 62) / 2
+        let y0 = (g.rows - 12) / 2
+        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 12), pen(INK))
+        panel(mut g, x, y0, 62, 12, "keys & metrics", CYAN)
+        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Scroll the process list", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network sums non-loopback interfaces (may double-count).", "Read-only Linux /proc monitor. No process control."]
+        for i in 0..lines.len() { text(mut g, x + 2, y0 + 1 + i, 58, lines[i], if i < 5 { INK } else { MUTED }) }
+    }
+}
