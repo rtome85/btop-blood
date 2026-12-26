@@ -1,7 +1,7 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–15 and Checkpoints A–E done and merged; Tasks 16–18E done on
-`feat/classic-plus-checkpoint-f`, Checkpoint F awaiting review (last updated 2026-12-26).
+Status: Tasks 1–18G done and merged, with Checkpoints A–E; the Checkpoint F
+visual review is not yet signed off (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -580,6 +580,9 @@ After the pen fidelity pass (18A–18E), 2026-12-26: `make test` (116 Blood test
 PTY smoke), `make check` and a fresh build pass, and the screenshots are
 recaptured. The remaining differences from the `.pen` frame are listed in
 `docs/classic-plus/validation.md` (local) and await review.
+
+Tasks 16–18G merged into `main` in
+[PR #8](https://github.com/rtome85/btop-blood/pull/8).
 
 ## Task 19: Runtime regression path
 
