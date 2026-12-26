@@ -79,7 +79,7 @@ priv fn hundredth(n: u64) -> str { "${n / 100}.${n % 100 / 10}${n % 10}" }
 
 pub fn pad(s: str, width: u64) -> str {
     let out: str = ""
-    for _ in s.len()..width { out.push(" ") }
+    for _ in width_of(s)..width { out.push(" ") }
     out.push(s)
     move out
 }
@@ -291,9 +291,9 @@ pub fn layout(cols: u64, rows: u64) -> Option<Layout> {
     })
 }
 
-// Rows of the process panel that are not process rows: borders, the control line, the column
-// heading and, in the full profile, the gap between those two.
-priv fn process_rows(at: Layout) -> u64 { at.proc.h - if at.full { 5 } else { 4 } }
+// Rows of the process panel that are not process rows: borders, the control line and the column
+// heading and, in the full profile, the blank rows around the control line and the range line.
+priv fn process_rows(at: Layout) -> u64 { at.proc.h - if at.full { 7 } else { 4 } }
 
 // Process rows on screen; none behind the resize prompt.
 pub fn table_rows(cols: u64, rows: u64) -> u64 {
@@ -626,18 +626,12 @@ priv fn network_panel(mut g: terminal.Grid, s: State, at: Layout) {
         let top = if spaced { y + 1 } else { y }
         let vx = box.x + box.w - NET_WIDE - 2
         rx_plot(mut g, s, true, x, top, vx - 3 - x, if spaced { 8 } else { rows })
-        if spaced {
+        if rows >= 6 {
             text(mut g, vx, top, NET_WIDE, "↓ download", MUTED)
-            bold(mut g, vx, top + 2, NET_WIDE, speed(s.data.rx_rate), RED)
-            text(mut g, vx, top + 3, NET_WIDE, rx_total, MUTED)
-            text(mut g, vx, top + 5, NET_WIDE, up, TEAL)
-            text(mut g, vx, top + 6, NET_WIDE, tx_total, MUTED)
-        } else if rows >= 6 {
-            text(mut g, vx, y, NET_WIDE, "↓ download", MUTED)
-            bold(mut g, vx, y + 1, NET_WIDE, speed(s.data.rx_rate), RED)
-            text(mut g, vx, y + 2, NET_WIDE, rx_total, MUTED)
-            text(mut g, vx, y + 4, NET_WIDE, up, TEAL)
-            text(mut g, vx, y + 5, NET_WIDE, tx_total, MUTED)
+            bold(mut g, vx, top + 1, NET_WIDE, speed(s.data.rx_rate), RED)
+            text(mut g, vx, top + 2, NET_WIDE, rx_total, MUTED)
+            text(mut g, vx, top + 4, NET_WIDE, up, TEAL)
+            text(mut g, vx, top + 5, NET_WIDE, tx_total, MUTED)
         } else {
             bold(mut g, vx, y, NET_WIDE, down, RED)
             text(mut g, vx, y + 1, NET_WIDE, rx_total, MUTED)
@@ -652,6 +646,41 @@ priv fn network_panel(mut g: terminal.Grid, s: State, at: Layout) {
     }
     let choice = if s.pinned.is_some() { "manual" } else { "auto" }
     right(mut g, x, box.y + box.h - 1, inner, " $choice · link ${link_state(nic.up)} ", MUTED)
+}
+
+// The full profile's control line, at the frame's columns and in its words.
+priv fn wide_controls(mut g: terminal.Grid, s: State, box: Area, matches: u64) {
+    let x = box.x + 2
+    let y = box.y + 2
+    let query = active_query(s)
+    let total = s.data.procs.len()
+    let noun = if total == 1 { "task" } else { "tasks" }
+    let count = if query == "" { "$total $noun" } else { "$matches/$total $noun" }
+    let count_x = box.x + box.w - 5 - width_of(count)
+    text(mut g, count_x, y, width_of(count), count, MUTED)
+
+    let room = delta(count_x, x + 2)
+    let filter = if s.mode is .Filter {
+        "/ filter: ${tail(query, delta(room, 11))}▏"
+    } else if query != "" {
+        "/ filter: ${tail(query, delta(room, 10))}"
+    } else {
+        "/ filter: all"
+    }
+    text(mut g, x, y, room, filter, if s.mode is .Filter || query != "" { GOLD } else { MUTED })
+
+    // At the frame's column where it fits, else after the filter; `tree` is dropped last.
+    let sorts = ["cpu ↓", "memory ↓", "name ↑"]
+    let after = x + width_of(filter) + 3
+    let preferred = std.num.max(box.x + 30, after)
+    for order in ["sort: ${sorts[s.sort]}    tree: off", "sort: ${sorts[s.sort]}  tree: off", "sort: ${sorts[s.sort]}"] {
+        for from in [preferred, after] {
+            if from + width_of(order) + 2 <= count_x {
+                text(mut g, from, y, width_of(order), order, MUTED)
+                return
+            }
+        }
+    }
 }
 
 // The filter, sort and tree state on the left and the process count on the right.
@@ -685,21 +714,25 @@ priv fn process_panel(mut g: terminal.Grid, s: State, at: Layout) {
     let query = active_query(s)
     let list = matching(s.data.procs, query)
     let total = list.len()
-    process_controls(mut g, s, x + 2, box.y + 1, w - 4, total)
+    if at.full { wide_controls(mut g, s, box, total) } else { process_controls(mut g, s, x + 2, box.y + 1, w - 4, total) }
 
-    // Numbers keep their width; the name and then the user give way.
+    // Numbers keep their width; the name and then the user give way. A wide panel has the
+    // frame's spacing between the columns.
+    let roomy = at.full && w >= 76
     let mem_x = x + w - 8
-    let cpu_x = mem_x - 8
-    let state_x = cpu_x - 2
-    let user_w: u64 = if at.full && w >= 56 { 10 } else { 0 }
-    let name_x = x + 11
-    let name_w = state_x - 1 - user_w - if user_w > 0 { 1 } else { 0 } - name_x
-    let user_x = name_x + name_w + 1
+    let cpu_x = mem_x - if roomy { 13 } else { 8 }
+    let state_x = cpu_x - if roomy { 8 } else { 2 }
+    let users = at.full && w >= 56
+    let user_x = state_x - if roomy { 14 } else { 11 }
+    let user_w: u64 = if users { state_x - 1 - user_x } else { 0 }
+    let pid_w: u64 = if at.full { 9 } else { 7 }
+    let name_x = x + pid_w + 4
+    let name_w = if users { user_x } else { state_x } - 1 - name_x
 
-    let head = box.y + if at.full { 3 } else { 2 }
+    let head = box.y + if at.full { 4 } else { 2 }
     let heading = heavy(MUTED, HEADING)
     terminal.clear_rect(mut g, terminal.rect(x + 1, head, w - 2, 1), heading)
-    put(mut g, x + 2, head, 7, "    PID", heading)
+    put(mut g, x + 2, head, pid_w, pad("PID", pid_w), heading)
     put(mut g, name_x, head, name_w, if s.sort == 2 { "Program ↑" } else { "Program" }, heading)
     if user_w > 0 { put(mut g, user_x, head, user_w, "User", heading) }
     put(mut g, state_x, head, 1, "S", heading)
@@ -725,7 +758,7 @@ priv fn process_panel(mut g: terminal.Grid, s: State, at: Layout) {
             terminal.clear_rect(mut g, terminal.rect(x + 1, row, w - 2, 1), plain)
             put(mut g, x + 1, row, 1, "›", name)
         }
-        put(mut g, x + 2, row, 7, pad("${p.pid}", 7), plain)
+        put(mut g, x + 2, row, pid_w, pad("${p.pid}", pid_w), plain)
         put(mut g, name_x, row, name_w, p.name, name)
         if user_w > 0 { put(mut g, user_x, row, user_w, if p.user == "" { "--" } else { p.user.clone() }, plain) }
         put(mut g, state_x, row, 1, p.state, plain)
@@ -734,11 +767,16 @@ priv fn process_panel(mut g: terminal.Grid, s: State, at: Layout) {
         put(mut g, cpu_x, row, 7, pad(cpu, 7), name)
         put(mut g, mem_x, row, 6, pad(compact(p.rss), 6), plain)
     }
-    // Which row is selected and which are on screen, set into the bottom border.
-    let range = " ${rank + 1} of $total · rows ${start + 1}-$end "
-    right(mut g, x + 2, box.y + box.h - 1, w - 4, range, TEAL)
-    if at.full && width_of(range) + 28 <= w - 4 {
-        text(mut g, x + 2, box.y + box.h - 1, 26, " ↑↓ select  Enter inspect ", TEAL)
+    // Which row is selected and which are on screen: inside the full panel with the keys that
+    // act on the selection, else set into the bottom border.
+    let range = "${rank + 1} of $total · rows ${start + 1}-$end"
+    if at.full {
+        let y = box.y + box.h - 2
+        text(mut g, x + 2, y, w - 4, range, MUTED)
+        let keys = "↑↓ select   ⏎ inspect"
+        if s.focus is .Proc && width_of(range) + width_of(keys) + 3 <= w - 7 { right(mut g, x + 2, y, w - 7, keys, TEAL) }
+    } else {
+        right(mut g, x + 2, box.y + box.h - 1, w - 4, " $range ", TEAL)
     }
 }
 
@@ -1009,6 +1047,7 @@ priv fn plain_glyph(s: str) -> str {
     else if s == "°" { " " }
     else if s == "▏" { "_" }
     else if s == "…" { "~" }
+    else if s == "⏎" { "<" }
     else if s == "×" { "x" }
     else { "" }
 }
@@ -1032,31 +1071,33 @@ priv fn asciify(mut g: terminal.Grid) {
 // it off screen, the clock and sample interval.
 priv fn header(mut g: terminal.Grid, s: State, full: bool) {
     let y: u64 = if full { 1 } else { 0 }
+    // The frame's columns need its width; narrower screens keep the room for the CPU model.
+    let framed = full && g.cols >= 144
     bold(mut g, 2, y, 12, "btop / blood", PURPLE)
     let tabs = ["1 cpu", "2 mem", "3 net", "4 proc"]
     let colors = [PURPLE, GREEN, RED, TEAL]
     let focused: u64 = match s.focus { .Cpu => 0, .Mem => 1, .Net => 2, .Proc => 3 }
-    let x: u64 = if full { 21 } else { 17 }
-    let spacing: u64 = if full { 3 } else { 2 }
+    let x: u64 = if framed { 21 } else { 17 }
+    let spacing: u64 = if framed { 3 } else { 2 }
     for i in 0..4 {
         if i == focused { bold(mut g, x, y, 6, tabs[i], colors[i]) } else { text(mut g, x, y, 6, tabs[i], MUTED) }
         x += tabs[i].len() + spacing
     }
     let clock = "${s.clock}  [1s]"
     // The frame leaves the clock short of the right edge in the full profile.
-    let end = if full { g.cols - 25 + width_of(clock) } else { g.cols - 2 }
+    let end = if framed { g.cols - 25 + width_of(clock) } else { g.cols - 2 }
     right(mut g, x, y, delta(end, x), clock, INK)
     let room = delta(end, x + width_of(clock) + 4)
-    let separator = if full { "  ·  " } else { " · " }
+    let separator = if framed { "  ·  " } else { " · " }
     let parts: Vec<str> = [s.host.clone(), "${separator.trim_start()}${s.model}"]
     if s.data.uptime is .Some(seconds) { parts.push("${separator.trim_start()}up ${seconds / 3600}h ${seconds % 3600 / 60}m") }
-    let machine = rail(parts, room, if full { "  " } else { " " })
+    let machine = rail(parts, room, if framed { "  " } else { " " })
     let size = width_of(machine)
     if machine == "" {
         text(mut g, x + 2, y, room, s.host, MUTED)
     } else {
-        // At the frame's column, or centred when compact, where that clears the tabs and clock.
-        let wanted = if full { g.cols * 76 / 144 } else { delta(g.cols, size) / 2 }
+        // At the frame's column, or centred, where that clears the tabs and clock.
+        let wanted = if framed { g.cols * 76 / 144 } else { delta(g.cols, size) / 2 }
         text(mut g, std.num.clamp(wanted, x + 2, x + 2 + room - size), y, size, machine, MUTED)
     }
 }

@@ -73,7 +73,8 @@ there (in the filter they are text); only Ctrl-C still quits.
 - Process CPU uses one core as 100%, so multithreaded processes may exceed 100%.
   PID start times prevent spikes from PID reuse. Resident memory uses the OS
   page size. Exited, inaccessible, or malformed process entries are skipped, so
-  the count is of processes sampled, not of tasks or threads. The user column
+  the count is of processes sampled, not of threads, although the full layout labels it
+  `tasks` as the design does. The user column
   (wider windows) is the effective user from `/etc/passwd`; other accounts show
   their UID and `--` means it could not be read. No NSS or network lookup.
 - The highlight stays on the top row until you press ↑ or ↓. From then on it

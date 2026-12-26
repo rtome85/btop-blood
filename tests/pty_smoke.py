@@ -49,7 +49,7 @@ def exercise(exit_key, mode=None):
         raise AssertionError(f"missing {fragment!r}; exit={process.poll()}; tail={transcript[-1000:]!r}")
 
     try:
-        until(b"processes")
+        until(b"tasks")
         assert termios.tcgetattr(slave) != original, "monitor never entered raw mode"
         if exit_key == b"q":
             os.write(master, b" ")
@@ -68,7 +68,7 @@ def exercise(exit_key, mode=None):
             resize(18, 60)
             until(b"Resize")
             resize(40, 120)
-            until(b"processes")
+            until(b"tasks")
             # An open mode is hidden by the resize prompt and comes back with it.
             for keys, shown in MODES.values():
                 os.write(master, keys)
@@ -130,7 +130,7 @@ if __name__ == "__main__":
     for mode in MODES:
         exercise(b"\x03", mode)
     snapshot = subprocess.run([str(BINARY), "--once"], capture_output=True, timeout=8, check=True)
-    assert b"processes" in snapshot.stdout and b"2 mem" in snapshot.stdout
+    assert b"tasks" in snapshot.stdout and b"2 mem" in snapshot.stdout
     assert b"\x1b" not in snapshot.stdout, "plain snapshot contains escape sequences"
     no_tty = subprocess.run([str(BINARY)], capture_output=True, timeout=8)
     assert no_tty.returncode == 1 and b"interactive terminal required" in no_tty.stderr

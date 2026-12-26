@@ -154,11 +154,11 @@ test "scrolling stops at the last page and moves up immediately" {
         state.data.procs.push(Process { pid: i + 100, name: "worker", state: "S", ticks: 0, started: 0, rss: 0 })
     }
     let visible = table_rows(120, 40)
-    assert visible == 17
+    assert visible == 15
     for _ in 0..100 { let _ = handle(mut state, .Key { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS }, visible) }
-    assert state.rank == 30 && state.offset == 14
+    assert state.rank == 30 && state.offset == 16
     let _ = handle(mut state, .Key { code: terminal.KEY_UP, mods: 0, kind: terminal.KEY_PRESS }, visible)
-    assert state.rank == 29 && state.offset == 14
+    assert state.rank == 29 && state.offset == 16
     // A shorter window keeps the selection on screen; the resize prompt moves nothing.
     settle(mut state, 4)
     assert state.offset == 26
@@ -166,7 +166,7 @@ test "scrolling stops at the last page and moves up immediately" {
     let _ = handle(mut state, .Key { code: terminal.KEY_UP, mods: 0, kind: terminal.KEY_PRESS }, 0)
     assert state.rank == 29 && state.offset == 26
     settle(mut state, visible)
-    assert state.offset == 14
+    assert state.offset == 16
 }
 
 
@@ -588,11 +588,11 @@ test "the selected row is marked and the range is shown" {
     for i in 0..30 { state.data.procs.push(proc_row(i + 100, 1, "idle", .Some(0), 0)) }
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
     draw(mut screen.grid, state)
-    assert grid_text(screen.grid).contains("›     42") && grid_text(screen.grid).contains("1 of 31 · rows 1-17")
-    for _ in 0..20 { let _ = handle(mut state, .Key { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS }, 18) }
+    assert grid_text(screen.grid).contains("›       42") && grid_text(screen.grid).contains("1 of 31 · rows 1-15")
+    for _ in 0..20 { let _ = handle(mut state, .Key { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS }, 15) }
     draw(mut screen.grid, state)
     let out = grid_text(screen.grid)
-    assert out.contains("›    119") && out.contains("21 of 31 · rows 5-21") && !out.contains("worker")
+    assert out.contains("›      119") && out.contains("21 of 31 · rows 7-21") && !out.contains("worker")
 }
 
 test "the filter matches name, PID and user literally, folding only ASCII case" {
@@ -721,13 +721,13 @@ test "no match selects nothing and says so; counts follow the filter" {
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
     draw(mut screen.grid, state)
     let some = grid_text(screen.grid)
-    assert some.contains("2/4 processes") && some.contains("filter /al▏") && some.contains("alps") && !some.contains("gamma")
+    assert some.contains("2/4 tasks") && some.contains("/ filter: al▏") && some.contains("alps") && !some.contains("gamma")
     type_text(mut state, "zz")
     assert state.selected.is_none() && state.rank == 0
     tap(mut state, terminal.KEY_ENTER)
     draw(mut screen.grid, state)
     let none = grid_text(screen.grid)
-    assert none.contains("No matching processes") && none.contains("0/4 processes") && none.contains("filter /alzz") && !none.contains("›")
+    assert none.contains("No matching processes") && none.contains("0/4 tasks") && none.contains("/ filter: alzz") && !none.contains("›")
     screen.fit(80, 24)
     state.query = "é".replace("é", "ééééééééééééééééééééééééééééééééééééééééééééééééééééEND")
     tap(mut state, '/')
@@ -1087,10 +1087,11 @@ test "numbers keep their last digit and unit at every reference size" {
     let sizes: Vec<(u16, u16)> = [(80, 24), (100, 30), (120, 36), (120, 40), (144, 44), (160, 50)]
     for size in sizes {
         let out = screen_text(state, size.0, size.1)
-        for part in ["4000000", "1600.0", "1023M", "100.0%", "↓ 1023.0 KiB/s", "↑ 1023.0 KiB/s", "40 processes", "23:59:59  [1s]", "q quit", "/ filter", "? help", "LIVE"] {
+        for part in ["4000000", "1600.0", "1023M", "100.0%", "↓ 1023.0 KiB/s", "↑ 1023.0 KiB/s", "40 ", "23:59:59  [1s]", "q quit", "/ filter", "? help", "LIVE"] {
             if part.starts_with("↓") && size.1 >= 36 && size.0 >= 120 { continue }
             assert out.contains(part)
         }
+        assert out.contains(if size.0 >= 120 && size.1 >= 36 { "40 tasks" } else { "40 processes" })
         // Every row ends at or before the right gutter.
         for line in out.lines() { assert line.ends_with("  ") }
     }
@@ -1115,7 +1116,29 @@ test "memory and network follow the frame's columns and rows at the reference si
     assert span(screen.grid, 30, 23, 4) == "swap" && span(screen.grid, 30, 26, 4) == "read" && span(screen.grid, 30, 27, 5) == "write"
     assert !screen_text(state, 144, 44).contains("  avail")
     assert span(screen.grid, 4, 32, 6) == "4M  ──" && span(screen.grid, 5, 38, 1) == "0" && span(screen.grid, 8, 39, 4) == "-60s"
-    assert span(screen.grid, 37, 32, 10) == "↓ download" && span(screen.grid, 37, 37, 1) == "↑" && span(screen.grid, 37, 38, 5) != "     "
+    assert span(screen.grid, 37, 32, 10) == "↓ download" && span(screen.grid, 37, 36, 1) == "↑" && span(screen.grid, 37, 37, 5) != "     "
+}
+
+test "the process panel follows the frame's columns and rows at the reference size" {
+    let state = crowded()
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 144, 44)
+    draw(mut screen.grid, state)
+    assert table_rows(144, 44) == 17
+    state.host = "omarchy"
+    state.model = "AMD Ryzen 7 8745HS w/ Radeon 780M Graphics"
+    draw(mut screen.grid, state)
+    assert span(screen.grid, 2, 1, 12) == "btop / blood" && span(screen.grid, 21, 1, 30) == "1 cpu   2 mem   3 net   4 proc"
+    assert span(screen.grid, 119, 1, 14) == "23:59:59  [1s]"
+    assert span(screen.grid, 2, 42, 140) == "─".repeat(140) && span(screen.grid, 127, 43, 10) == "● LIVE  1s"
+    assert screen_text(state, 120, 36).contains("8745HS w/ Radeon 780M Graphics")
+    assert span(screen.grid, 63, 19, 13) == "/ filter: all" && span(screen.grid, 91, 19, 24) == "sort: cpu ↓    tree: off"
+    assert span(screen.grid, 129, 19, 8) == "40 tasks" && span(screen.grid, 137, 19, 3) == "   "
+    assert span(screen.grid, 69, 21, 3) == "PID" && span(screen.grid, 74, 21, 7) == "Program" && span(screen.grid, 99, 21, 4) == "User"
+    assert span(screen.grid, 113, 21, 1) == "S" && span(screen.grid, 122, 21, 6) == "CPU% ↓" && span(screen.grid, 136, 21, 4) == "MemB"
+    assert span(screen.grid, 65, 22, 7) == "4000000" && span(screen.grid, 65, 38, 7) == "4000016"
+    assert span(screen.grid, 63, 39, 17) == "1 of 40 · rows 1-" && span(screen.grid, 116, 39, 21) == "↑↓ select   ⏎ inspect"
+    // A narrower panel still names the tree state beside the sort.
+    assert screen_text(state, 120, 36).contains("sort: cpu ↓    tree: off")
 }
 
 test "the RX ceiling is a power of two holding every visible rate, from 1 KiB/s" {
@@ -1239,7 +1262,7 @@ test "every colour depth keeps the same text, so nothing depends on colour alone
     let state = fixture()
     state.data.load = .Some(Load { one: 46, five: 92, fifteen: 201 })
     let full = painted(state, "xterm-256color", "truecolor", .None, 120, 40)
-    assert full.contains("›     42") && full.contains("╔") && full.contains("━") && full.contains("╌")
+    assert full.contains("›       42") && full.contains("╔") && full.contains("━") && full.contains("╌")
     for term in ["xterm-256color", "xterm"] { assert painted(state, term, "", .None, 120, 40) == full }
     let screen = terminal.Screen.from_caps(terminal.caps_for_env("xterm", "", .None, .None, true), .Dark, 120, 40)
     draw(mut screen.grid, state)
@@ -1262,7 +1285,7 @@ test "the ASCII fallback draws panels, selection, meters and traces in ASCII" {
     state.mode = .Normal
     state.history = series([.Some(800), .Some(800), .Some(800), .Some(800)])
     let out = painted(state, "dumb", "", .None, 144, 44)
-    assert out.contains("+- 1 cpu") && out.contains("#= 4 proc") && out.contains(">     42")
+    assert out.contains("+- 1 cpu") && out.contains("#= 4 proc") && out.contains(">       42")
     assert out.contains("====") && out.contains("....") && out.contains("v download") && out.contains("* LIVE")
     // The traces come from the engine's ASCII levels.
     assert out.contains("###")
@@ -1315,7 +1338,7 @@ test "sixteen colours use the ANSI palette, on a black ground" {
     assert terminal.pack_color(terminal.cell_style(screen.grid, 0, 1).bg) == black
     // The selected row keeps a fill of its own.
     let .Some(at) = layout(120, 40) else { assert false; return }
-    assert terminal.pack_color(terminal.cell_style(screen.grid, at.proc.x + 2, at.proc.y + 4).bg) != black
+    assert terminal.pack_color(terminal.cell_style(screen.grid, at.proc.x + 2, at.proc.y + 5).bg) != black
 }
 
 test "filter, select, resize, inspect and choose an interface keep the selection in ASCII" {

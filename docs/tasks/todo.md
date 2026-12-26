@@ -1,7 +1,7 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–15 and Checkpoints A–E done and merged; Tasks 16–18 done and 18A–18E
-in progress on `feat/classic-plus-checkpoint-f` (last updated 2026-12-26).
+Status: Tasks 1–15 and Checkpoints A–E done and merged; Tasks 16–18E done on
+`feat/classic-plus-checkpoint-f`, Checkpoint F awaiting review (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -452,11 +452,11 @@ glyph and text-width capabilities and disruptive resizes.
 **Description:** Match the `.pen` frame `01 Classic+` (`E461CK`) colours and bold text.
 
 **Acceptance criteria:**
-- [ ] Selected row, table heading, area fills and footer rule use the frame's colours, alpha blended over the ground.
-- [ ] Panel titles and memory Total/Used are bold; 16-colour and ASCII fallbacks still hold.
+- [x] Selected row, table heading, area fills and footer rule use the frame's colours, alpha blended over the ground.
+- [x] Panel titles and memory Total/Used are bold; 16-colour and ASCII fallbacks still hold.
 
 **Verification:**
-- [ ] `make test`, `make check` and `git diff --check` pass.
+- [x] `make test`, `make check` and `git diff --check` pass.
 
 **Dependencies:** 18.
 **Files likely touched:** `draw.blood`.
@@ -467,12 +467,12 @@ glyph and text-width capabilities and disruptive resizes.
 **Description:** Move the full profile to the frame's cell rows.
 
 **Acceptance criteria:**
-- [ ] At 144×44: header row 1; CPU rows 3–16; memory rows 17–29; network rows 30–40; processes rows 17–40.
-- [ ] Header tabs at column 21, machine at 76, clock at 119; footer is a rule and one row with status at the right.
-- [ ] The compact profile's geometry is unchanged.
+- [x] At 144×44: header row 1; CPU rows 3–16; memory rows 17–29; network rows 30–40; processes rows 17–40.
+- [x] Header tabs at column 21, machine at 76, clock at 119; footer is a rule and one row with status at the right.
+- [x] The compact profile's geometry is unchanged.
 
 **Verification:**
-- [ ] `make test`, `make check` and `git diff --check` pass.
+- [x] `make test`, `make check` and `git diff --check` pass.
 
 **Dependencies:** 18A.
 **Files likely touched:** `draw.blood`, `monitor_tests.blood`.
@@ -483,11 +483,11 @@ glyph and text-width capabilities and disruptive resizes.
 **Description:** Match the history plot, core grid and GPU strip.
 
 **Acceptance criteria:**
-- [ ] History is 60×8 cells from row 6 with faint gridlines; core meters are 7 cells in four columns; GPU divider row 13, readings row 14.
-- [ ] All 16 cores still show at 120×36.
+- [x] History is 60×8 cells from row 6 with faint gridlines; core meters are 7 cells in four columns; GPU divider row 13, readings row 14.
+- [x] All 16 cores still show at 120×36.
 
 **Verification:**
-- [ ] `make test`, `make check` and `git diff --check` pass.
+- [x] `make test`, `make check` and `git diff --check` pass.
 
 **Dependencies:** 18B.
 **Files likely touched:** `draw.blood`, `monitor_tests.blood`.
@@ -498,11 +498,11 @@ glyph and text-width capabilities and disruptive resizes.
 **Description:** Match row spacing, columns and gridlines.
 
 **Acceptance criteria:**
-- [ ] Memory values, divider and disk column sit at the frame's columns, spaced where the panel is tall enough; no root `avail` line.
-- [ ] Network plot is 26×7 cells with gridlines and values at column 37; no numeric suffix is clipped at 120×36.
+- [x] Memory values, divider and disk column sit at the frame's columns, spaced where the panel is tall enough; no root `avail` line.
+- [x] Network plot is 26×7 cells with gridlines and values at column 37; no numeric suffix is clipped at 120×36.
 
 **Verification:**
-- [ ] `make test`, `make check` and `git diff --check` pass.
+- [x] `make test`, `make check` and `git diff --check` pass.
 
 **Dependencies:** 18B.
 **Files likely touched:** `draw.blood`, `monitor_tests.blood`, `hardware_tests.blood`.
@@ -513,12 +513,12 @@ glyph and text-width capabilities and disruptive resizes.
 **Description:** Match control line, columns and the range line.
 
 **Acceptance criteria:**
-- [ ] Program/User/S/CPU columns start or end at the frame's columns; controls read `/ filter: all`, `sort: …`, `tree: off`, `N tasks`.
-- [ ] Range, rank and key hints sit inside the panel above the bottom border.
+- [x] Program/User/S/CPU columns start or end at the frame's columns; controls read `/ filter: all`, `sort: …`, `tree: off`, `N tasks`.
+- [x] Range, rank and key hints sit inside the panel above the bottom border.
 
 **Verification:**
-- [ ] `make test`, `make check` and `git diff --check` pass.
-- [ ] Capture 144×44 and fallback screens from a private tmux session and record remaining differences in `docs/classic-plus/validation.md`.
+- [x] `make test`, `make check` and `git diff --check` pass.
+- [x] Capture 144×44 and fallback screens from a private tmux session and record remaining differences in `docs/classic-plus/validation.md`.
 
 **Dependencies:** 18C, 18D.
 **Files likely touched:** `draw.blood`, tests, `README.md`.
@@ -538,6 +538,11 @@ tmux session, not photographed from a terminal window. In the same way, filter,
 select, shrink, restore, inspect, pin an interface and pause kept the selection.
 Interface removal, stale groups and hostile labels were checked with fixtures
 only. Deviations from the reference PNG are listed in
+`docs/classic-plus/validation.md` (local) and await review.
+
+After the pen fidelity pass (18A–18E), 2026-12-26: `make test` (116 Blood tests,
+PTY smoke), `make check` and a fresh build pass, and the screenshots are
+recaptured. The remaining differences from the `.pen` frame are listed in
 `docs/classic-plus/validation.md` (local) and await review.
 
 ## Task 19: Runtime regression path

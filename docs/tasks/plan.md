@@ -1,7 +1,7 @@
 # Implementation Plan: Classic+ V1
 
-Status: approved by the user on 2026-12-26; Tasks 1–15 merged, Tasks 16–18 done, 18A–18E (pen fidelity,
-added at the user's request) in progress (last updated 2026-12-26).
+Status: approved by the user on 2026-12-26; Tasks 1–15 merged, Tasks 16–18E done (18A–18E: pen fidelity,
+added at the user's request), awaiting Checkpoint F review (last updated 2026-12-26).
 Created 2026-12-26.
 
 Source spec: [Classic+ V1](../classic-plus/SPEC.md).
