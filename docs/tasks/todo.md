@@ -233,8 +233,8 @@ user, root capacity matched `stat -f`, root I/O on `dm-0` (single-device btrfs)
 followed a 300 MiB test write, and GPU busy, VRAM and temperature matched sysfs.
 Unsupported roots and missing, non-AMD, removed or faulted GPUs were checked with
 fixtures only; a denied source only through its error mapping. Details are in
-`docs/classic-plus/validation.md` (local). Root capacity is omitted at 80×24, and
-root I/O at heights where the memory panel has one spare row.
+`docs/classic-plus/validation.md` (local). Root capacity and I/O are omitted below 29
+rows, including at 80×24.
 
 ## Task 10: CPU sensors
 

@@ -74,7 +74,7 @@ restores terminal settings on quit and termination signals.
   used and available can add up to less than the total. I/O counts only the one
   block device behind `/` (the mapper device for an encrypted root, the sole
   member for btrfs). Overlay, tmpfs, network and multi-device roots show
-  `I/O N/A`. Small windows omit I/O, then capacity.
+  `I/O N/A`. Windows under 29 rows omit both.
 - The GPU is one `amdgpu` device: the boot display, else the lowest PCI address.
   VRAM is the driver's reported figure, without shared (GTT) memory. Anything
   unreadable shows `N/A`; `?` says why. Other vendors are not read.
