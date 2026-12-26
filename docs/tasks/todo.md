@@ -1,6 +1,6 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: approved by the user on 2026-12-26; all tasks unstarted.
+Status: Tasks 1–3 done; Checkpoint A awaiting review (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -19,14 +19,14 @@ strictly parsed counters and explicit validity while still displaying it in the
 current monitor. Introduce only the bounded read/status primitives needed here.
 
 **Acceptance criteria:**
-- [ ] Aggregate/core identity survives missing or reordered `cpuN` rows; guest exclusion, iowait, reset, invalid interval, overflow and hotplug behavior meet ST-01.
-- [ ] Bounded pseudo-file reads do not depend on reported file size; malformed/truncated counters fail explicitly, with closed descriptors and a testable startup error path.
-- [ ] Existing drawing/process callers and fixtures compile against the changed representation; warming CPU reads `--`, never an invented zero.
+- [x] Aggregate/core identity survives missing or reordered `cpuN` rows; guest exclusion, iowait, reset, invalid interval, overflow and hotplug behavior meet ST-01.
+- [x] Bounded pseudo-file reads do not depend on reported file size; malformed/truncated counters fail explicitly, with closed descriptors and a testable startup error path.
+- [x] Existing drawing/process callers and fixtures compile against the changed representation; warming CPU reads `--`, never an invented zero.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` covers zero-length metadata, truncation, reordered ids and core replacement.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] `./btop-blood --once` and `make run` show actual ids/values or the correct warmup state.
+- [x] `.blood/bin/blood test monitor_tests.blood` covers zero-length metadata, truncation, reordered ids and core replacement.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] `./btop-blood --once` and `make run` show actual ids/values or the correct warmup state.
 
 **Dependencies:** None.
 **Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
@@ -38,14 +38,14 @@ current monitor. Introduce only the bounded read/status primitives needed here.
 visible in the existing panels without waiting for the final Classic+ layout.
 
 **Acceptance criteria:**
-- [ ] The ST-02 fixture computes used/cache correctly; optional missing fields, invalid totals and disabled swap are distinguishable.
-- [ ] Snapshot values retain byte units and three numeric load averages; optional metadata/label errors cannot invalidate unrelated measurements.
-- [ ] Available panel space displays the new readouts without overwriting borders; small windows omit secondary values safely.
+- [x] The ST-02 fixture computes used/cache correctly; optional missing fields, invalid totals and disabled swap are distinguishable.
+- [x] Snapshot values retain byte units and three numeric load averages; optional metadata/label errors cannot invalidate unrelated measurements.
+- [x] Available panel space displays the new readouts without overwriting borders; small windows omit secondary values safely.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` covers the specified memory arithmetic, malformed fields, overflow and missing inputs.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] `./btop-blood --once` shows consistent RAM/swap/load values; inspect disabled-swap rendering with a fixture.
+- [x] `.blood/bin/blood test monitor_tests.blood` covers the specified memory arithmetic, malformed fields, overflow and missing inputs.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] `./btop-blood --once` shows consistent RAM/swap/load values; inspect disabled-swap rendering with a fixture.
 
 **Dependencies:** Task 1.
 **Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
@@ -57,14 +57,14 @@ visible in the existing panels without waiting for the final Classic+ layout.
 recovery truthful end to end through the current graph and status rail.
 
 **Acceptance criteria:**
-- [ ] Timestamped CPU history retains ≤180 entries, buckets the latest 60 elapsed seconds by maximum, and preserves startup/invalid gaps rather than zero filling (ST-05).
-- [ ] Pause freezes periodic collection/history while clock/input/resize remain responsive; resume resets baselines and produces explicit warmup.
-- [ ] Required startup failure exits clearly; transient required-group failure retains a marked stale value and gap, retries/recoveries reset affected deltas, and optional failures do not quit (ST-06).
+- [x] Timestamped CPU history retains ≤180 entries, buckets the latest 60 elapsed seconds by maximum, and preserves startup/invalid gaps rather than zero filling (ST-05).
+- [x] Pause freezes periodic collection/history while clock/input/resize remain responsive; resume resets baselines and produces explicit warmup.
+- [x] Required startup failure exits clearly; transient required-group failure retains a marked stale value and gap, retries/recoveries reset affected deltas, and optional failures do not quit (ST-06).
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` tests irregular timestamps, narrow/wide buckets, gaps, no append on redraw, and failed-read recovery.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] In `make run`, pause/resume and resize around a tick; verify the clock continues and rates do not average the pause.
+- [x] `.blood/bin/blood test monitor_tests.blood` tests irregular timestamps, narrow/wide buckets, gaps, no append on redraw, and failed-read recovery.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] In `make run`, pause/resume and resize around a tick; verify the clock continues and rates do not average the pause.
 
 **Dependencies:** Tasks 1, 2.
 **Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
@@ -72,9 +72,15 @@ recovery truthful end to end through the current graph and status rail.
 
 ## Checkpoint A: Core measurements — after Tasks 1–3
 
-- [ ] `make test`, `make check`, and `.blood/bin/blood build -o ./btop-blood` pass with existing regression concerns preserved.
-- [ ] The current app has truthful CPU/memory, fixed-time CPU history, pause and failure states; `--once` remains plain text.
+- [x] `make test`, `make check`, and `.blood/bin/blood build -o ./btop-blood` pass with existing regression concerns preserved.
+- [x] The current app has truthful CPU/memory, fixed-time CPU history, pause and failure states; `--once` remains plain text.
 - [ ] Record results and present the combined behavior for human review; resolve failures or scope changes before the next group.
+
+Results 2026-12-26: `make test` (24 Blood tests, PTY smoke), `make check` and a
+fresh build pass. In a 120×40 tmux session the clock ran through pause, resume
+showed `--` then values, the graph kept the pause gap, and 80×24 rendered.
+Stale/recovery and disabled swap were checked with fixtures only. Human review
+is pending.
 
 ## Task 4: Verified platform boundary
 

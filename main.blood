@@ -1,17 +1,25 @@
 namespace btop
 
 pub struct State {
-    pub data: Snapshot = Snapshot {}, pub history: Vec<u64> = [],
+    pub data: Snapshot = Snapshot {}, pub history: Vec<Point> = [],
     pub host: str = "localhost", pub model: str = "CPU", pub sort: u64 = 0,
-    pub offset: u64 = 0, pub paused: bool = false, pub help: bool = false
+    pub offset: u64 = 0, pub paused: bool = false, pub help: bool = false,
+    pub rebase: bool = false, pub clock: str = ""
 }
 
-pub fn refresh(mut state: State) needs { std.sys.Fs, Pages } fails { std.sys.IoError, std.Malformed } {
-    let next = sample(state.data)?
+pub fn refresh(mut state: State) needs { std.sys.Fs, Pages } fails { std.Malformed } {
+    let next = sample(state.data, state.rebase)?
     state.data = move next
+    state.rebase = false
     sort_processes(mut state.data, state.sort)
-    state.history.push(state.data.cpus[0].usage)
-    if state.history.len() > 180 { state.history = state.history.slice(state.history.len() - 180, state.history.len()) }
+    let usage: Option<u64> = if state.data.cpu_stale { .None } else { state.data.cpus[0].usage }
+    record(mut state.history, state.data.at, usage)
+}
+
+priv fn wall_clock() -> str needs { std.sys.Clock } {
+    let local: Option<std.time.DateTime> = try std.time.local(std.sys.Clock.wall())
+    let .Some(now) = local else { return "" }
+    std.time.format_civil(now, "%T")
 }
 
 pub fn handle(mut state: State, ev: terminal.Event, visible_rows: u64) -> bool {
@@ -19,7 +27,10 @@ pub fn handle(mut state: State, ev: terminal.Event, visible_rows: u64) -> bool {
     if ev is .Key { code, mods, kind, .. } {
         if kind == terminal.KEY_RELEASE { return false }
         if ev.types('q') || (code == 'c' && (mods & terminal.MOD_CTRL) != 0) { return true }
-        if ev.types(' ') { state.paused = !state.paused }
+        if ev.types(' ') {
+            state.paused = !state.paused
+            if !state.paused { state.rebase = true }
+        }
         if ev.types('?') { state.help = !state.help }
         if code == terminal.KEY_ESCAPE { state.help = false }
         if ev.types('c') { state.sort = 0; state.offset = 0 }
@@ -53,13 +64,14 @@ pub fn main() -> u8 {
         }
         let loaded: Option<()> = try refresh(mut state)
         if loaded.is_none() {
-            std.sys.Stdio.eprintln("btop-blood: cannot read Linux /proc system metrics")
+            std.sys.Stdio.eprintln("btop-blood: cannot read CPU and memory totals from /proc/stat and /proc/meminfo")
             return 1
         }
         if args.len() == 1 {
             std.sys.Clock.sleep(std.time.millis(250))
             let ready: Option<()> = try refresh(mut state)
             if ready.is_none() { return 1 }
+            state.clock = wall_clock()
             let screen = terminal.Screen.from_caps(terminal.caps_for("xterm-256color", "truecolor", .None, .None), .Dark, 120, 40)
             draw(mut screen.grid, state)
             for row in 0..screen.grid.rows {
@@ -90,6 +102,7 @@ pub fn main() -> u8 {
                 }
                 due = now + 1_000_000_000
             }
+            state.clock = wall_clock()
             draw(mut screen.grid, state)
             revision += 1
             let bytes = screen.present(revision)
@@ -104,6 +117,8 @@ pub fn main() -> u8 {
                 if ev is .None { break }
                 if handle(mut state, ev, process_capacity(screen.grid.rows)) { return 0 }
             }
+            // Resuming takes a new baseline at once instead of at the next tick.
+            if state.rebase && !state.paused { due = 0 }
         }
     }
 }

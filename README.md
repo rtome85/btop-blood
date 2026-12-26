@@ -49,12 +49,18 @@ restores terminal settings on quit and termination signals.
 ## Metrics
 
 - CPU uses deltas from `/proc/stat`, counting iowait as idle and excluding the
-  duplicate guest counters. History retains up to 180 samples; the graph shows
-  the most recent samples that fit. Short windows show fewer per-core meters.
+  duplicate guest counters. Cores are matched by kernel id. The graph covers the
+  last 60 seconds, keeping peaks and leaving gaps where nothing was measured.
+  Short windows show fewer per-core meters.
+- `--` means a value is not known: warming up after start, resume or a counter
+  reset, or not reported by the kernel. `STALE` marks a group whose last read
+  failed; its old values stay on screen until a read succeeds. Pause freezes
+  sampling while the clock and keys stay live.
 - Process CPU uses one core as 100%, so multithreaded processes may exceed 100%.
   PID start times prevent spikes from PID reuse. Resident memory uses the OS
   page size. Exited, inaccessible, or malformed process entries are skipped.
-- Memory used is total minus `MemAvailable`. Values use binary units.
+- Memory used is total minus `MemAvailable`; cache is `Cached + SReclaimable -
+  Shmem` and overlaps the other figures. Values use binary units.
 - Network rates use actual elapsed monotonic time and sum all interfaces except
   loopback. Bridges, tunnels, and virtual interfaces can count the same traffic
   more than once. Missing network data is shown as unavailable.

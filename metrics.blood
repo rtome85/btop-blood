@@ -1,23 +1,42 @@
 namespace btop
 
+// `id` is the kernel's cpuN number; the aggregate row has none. `usage` is absent until
+// two comparable samples exist.
 @derive(Copy)
-pub struct Cpu { pub total: u64 = 0, pub idle: u64 = 0, pub usage: u64 = 0 }
+pub struct Cpu {
+    pub id: Option<u64> = .None, pub total: u64 = 0, pub idle: u64 = 0,
+    pub usage: Option<u64> = .None
+}
 
 pub struct Process {
     pub pid: u64, pub name: str, pub state: str, pub ticks: u64,
-    pub started: u64, pub rss: u64, pub cpu: u64 = 0
+    pub started: u64, pub rss: u64, pub cpu: Option<u64> = .None
 }
 
 @derive(Copy)
 pub struct Net { pub rx: u64 = 0, pub tx: u64 = 0 }
 
+// Bytes. A field the kernel did not report, or reported unusably, is absent rather than zero.
+// A zero swap total means swap is disabled. These categories overlap.
+pub struct Memory {
+    pub total: u64 = 0, pub available: Option<u64> = .None, pub used: Option<u64> = .None,
+    pub free: Option<u64> = .None, pub cache: Option<u64> = .None,
+    pub swap_total: Option<u64> = .None, pub swap_free: Option<u64> = .None,
+    pub swap_used: Option<u64> = .None
+}
+
+// Load averages in hundredths.
+@derive(Copy)
+pub struct Load { pub one: u64 = 0, pub five: u64 = 0, pub fifteen: u64 = 0 }
+
 pub struct Snapshot {
     pub cpus: Vec<Cpu> = [], pub procs: Vec<Process> = [],
-    pub memory: u64 = 0, pub available: u64 = 0,
-    pub swap: u64 = 0, pub swap_free: u64 = 0,
+    pub mem: Memory = Memory {},
     pub net: Net = Net {}, pub net_ok: bool = false,
-    pub rx_rate: u64 = 0, pub tx_rate: u64 = 0,
-    pub at: u64 = 0, pub uptime: u64 = 0, pub load: str = "unavailable"
+    pub rx_rate: Option<u64> = .None, pub tx_rate: Option<u64> = .None,
+    pub at: u64 = 0, pub uptime: Option<u64> = .None, pub load: Option<Load> = .None,
+    // A stale group keeps its last good values because its latest read failed.
+    pub cpu_stale: bool = false, pub mem_stale: bool = false, pub procs_stale: bool = false
 }
 
 pub extern service Pages { fn getpagesize() -> i32 = "getpagesize" }
@@ -30,25 +49,141 @@ pub fn ratio(part: u64, total: u64) -> u64 {
     if total == 0 { 0 } else { (part.to_f64() / total.to_f64() * 1000.0).to_u64() }
 }
 
-pub fn parse_cpus(text: str) -> Vec<Cpu> {
-    let out: Vec<Cpu> = []
-    for line in text.lines() {
-        let fields = std.text.split_whitespace(line)
-        if fields.len() < 5 || !fields[0].starts_with("cpu") { continue }
-        let total: u64 = 0
-        // Linux guest times are already included in user/nice; count only the first eight fields.
-        for i in 1..std.num.min(fields.len(), 9) { total += number(fields[i]) }
-        out.push(Cpu { total, idle: number(fields[4]) + (if fields.len() > 5 { number(fields[5]) } else { 0 }) })
+// Pseudo-files report no useful size, so read until EOF and reject anything over `limit`.
+pub fn read_bounded(path: str, limit: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    let bytes = std.bytes.Bytes.new()
+    let read: Option<()> = try {
+        while bytes.len() <= limit {
+            if std.sys.Fs.read_some_max(fd, mut bytes, limit + 1 - bytes.len())? == 0 { break }
+        }
     }
-    out
+    std.sys.Fs.close_quiet(move fd)
+    if read.is_none() || bytes.len() > limit { fail std.Malformed { at: bytes.len() } }
+    bytes.to_str()?
 }
 
-pub fn mem_value(text: str, key: str) -> u64 {
+// /proc/stat carries one long interrupt line, so it needs far more than the CPU rows.
+priv const STAT_LIMIT: u64 = 1048576
+priv const MEMINFO_LIMIT: u64 = 65536
+priv const SCALAR_LIMIT: u64 = 4096
+
+priv fn counter(s: str) -> u64 fails { std.Malformed } {
+    let value: Option<u64> = try std.num.parse_u64(s)
+    let .Some(n) = value else { fail std.Malformed { at: 0 } }
+    n
+}
+
+priv fn add(a: u64, b: u64) -> u64 fails { std.Malformed } {
+    if b > std.u64.MAX - a { fail std.Malformed { at: 0 } }
+    a + b
+}
+
+// Returns the aggregate row first, then the cores in id order.
+pub fn parse_cpus(text: str) -> Vec<Cpu> fails { std.Malformed } {
+    if !text.ends_with("\n") { fail std.Malformed { at: text.len() } }
+    let out: Vec<Cpu> = []
+    for line in text.lines() {
+        if !line.starts_with("cpu") { continue }
+        let fields = std.text.split_whitespace(line)
+        // user nice system idle iowait irq softirq steal
+        if fields.len() < 9 { fail std.Malformed { at: 0 } }
+        let id: Option<u64> = if fields[0] == "cpu" { .None } else { .Some(counter(fields[0][3..fields[0].len()])?) }
+        let total: u64 = 0
+        // Linux guest times are already included in user/nice; count only the first eight fields.
+        for i in 1..9 { total = add(total, counter(fields[i])?)? }
+        out.push(Cpu { id, total, idle: add(counter(fields[4])?, counter(fields[5])?)? })
+    }
+    out.sort_by { a, b => match (a.id, b.id) {
+        (.Some(x), .Some(y)) => x.cmp(y),
+        (.None, .None) => .Equal,
+        (.None, _) => .Less,
+        (_, .None) => .Greater
+    } }
+    if out.is_empty() || out[0].id.is_some() { fail std.Malformed { at: 0 } }
+    for i in 1..out.len() {
+        let .Some(id) = out[i].id else { fail std.Malformed { at: 0 } }
+        if out[i - 1].id is .Some(prior) { if prior == id { fail std.Malformed { at: 0 } } }
+    }
+    move out
+}
+
+pub fn cpu_usage(now: Cpu, before: Cpu) -> Option<u64> {
+    if now.total <= before.total || now.idle < before.idle { return .None }
+    let total = now.total - before.total
+    let idle = now.idle - before.idle
+    if idle > total { return .None }
+    .Some(ratio(total - idle, total))
+}
+
+priv fn same_cores(a: Vec<Cpu>, b: Vec<Cpu>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if (a[i].id ?? std.u64.MAX) != (b[i].id ?? std.u64.MAX) { return false }
+    }
+    true
+}
+
+// A meminfo `Key: N kB` row in bytes.
+pub fn mem_value(text: str, key: str) -> Option<u64> {
     for line in text.lines() {
         let fields = std.text.split_whitespace(line)
-        if fields.len() >= 2 && fields[0] == key { return number(fields[1]) * 1024 }
+        if fields.len() == 0 || fields[0] != key { continue }
+        if fields.len() != 3 || fields[2] != "kB" { return .None }
+        let parsed: Option<u64> = try std.num.parse_u64(fields[1])
+        let .Some(kib) = parsed else { return .None }
+        return if kib > std.u64.MAX / 1024 { .None } else { .Some(kib * 1024) }
     }
-    0
+    .None
+}
+
+// `total - part`, absent when either is unknown or the part exceeds the total.
+priv fn remainder(total: u64, part: Option<u64>) -> Option<u64> {
+    let .Some(value) = part else { return .None }
+    if value > total { .None } else { .Some(total - value) }
+}
+
+priv fn at_most(total: u64, part: Option<u64>) -> Option<u64> {
+    let .Some(value) = part else { return .None }
+    if value > total { .None } else { .Some(value) }
+}
+
+priv fn cache_bytes(text: str, total: u64) -> Option<u64> {
+    let .Some(cached) = mem_value(text, "Cached:") else { return .None }
+    let .Some(slab) = mem_value(text, "SReclaimable:") else { return .None }
+    let .Some(shared) = mem_value(text, "Shmem:") else { return .None }
+    if slab > std.u64.MAX - cached { return .None }
+    .Some(std.num.min(total, delta(cached + slab, shared)))
+}
+
+pub fn parse_memory(text: str) -> Memory fails { std.Malformed } {
+    let total = mem_value(text, "MemTotal:") ?? 0
+    if total == 0 { fail std.Malformed { at: 0 } }
+    let available = at_most(total, mem_value(text, "MemAvailable:"))
+    let swap_total = mem_value(text, "SwapTotal:")
+    let swap_free: Option<u64> = if swap_total is .Some(size) { at_most(size, mem_value(text, "SwapFree:")) } else { .None }
+    let swap_used: Option<u64> = if swap_total is .Some(size) { remainder(size, swap_free) } else { .None }
+    Memory {
+        total, available, used: remainder(total, available),
+        free: at_most(total, mem_value(text, "MemFree:")), cache: cache_bytes(text, total),
+        swap_total, swap_free, swap_used
+    }
+}
+
+priv fn hundredths(s: str) -> Option<u64> {
+    let parsed: Option<f64> = try std.num.parse_f64(s)
+    let .Some(value) = parsed else { return .None }
+    // The range test also rejects NaN and infinity.
+    if value >= 0.0 && value < 1000000000.0 { .Some((value * 100.0 + 0.5).to_u64()) } else { .None }
+}
+
+pub fn parse_load(text: str) -> Option<Load> {
+    let fields = std.text.split_whitespace(text)
+    if fields.len() < 3 { return .None }
+    let .Some(one) = hundredths(fields[0]) else { return .None }
+    let .Some(five) = hundredths(fields[1]) else { return .None }
+    let .Some(fifteen) = hundredths(fields[2]) else { return .None }
+    .Some(Load { one, five, fifteen })
 }
 
 pub fn parse_net(text: str) -> Net {
@@ -76,46 +211,154 @@ pub fn parse_process(text: str, page_size: u64) -> Option<Process> {
     })
 }
 
-pub fn sample(previous: Snapshot) -> Snapshot needs { std.sys.Fs, Pages } fails { std.sys.IoError, std.Malformed } {
-    let next = Snapshot { at: std.perf.now_ns() }
-    next.cpus = parse_cpus(std.sys.Fs.read_text("/proc/stat")?)
-    let mem = std.sys.Fs.read_text("/proc/meminfo")?
-    next.memory = mem_value(mem, "MemTotal:")
-    if next.cpus.is_empty() || next.memory == 0 { fail std.Malformed { at: 0 } }
-    next.available = std.num.min(next.memory, mem_value(mem, "MemAvailable:"))
-    next.swap = mem_value(mem, "SwapTotal:")
-    next.swap_free = std.num.min(next.swap, mem_value(mem, "SwapFree:"))
-    next.load = (std.sys.Fs.read_text("/proc/loadavg") ?? "unavailable").trim()
-    let up = std.text.split_whitespace(std.sys.Fs.read_text("/proc/uptime") ?? "0")
-    if up.len() > 0 { next.uptime = (std.num.parse_f64(up[0]) ?? 0.0).to_u64() }
-    let network: Option<str> = try std.sys.Fs.read_text("/proc/net/dev")
-    if network is .Some(text) { next.net = parse_net(text); next.net_ok = true }
-    let elapsed = delta(next.at, previous.at)
-    if previous.at > 0 && elapsed > 0 && previous.net_ok && next.net_ok {
-        next.rx_rate = (delta(next.net.rx, previous.net.rx).to_f64() * 1_000_000_000.0 / elapsed.to_f64()).to_u64()
-        next.tx_rate = (delta(next.net.tx, previous.net.tx).to_f64() * 1_000_000_000.0 / elapsed.to_f64()).to_u64()
-    }
-    for i in 0..std.num.min(next.cpus.len(), previous.cpus.len()) {
-        let total = delta(next.cpus[i].total, previous.cpus[i].total)
-        next.cpus[i].usage = std.num.min(1000, ratio(delta(total, delta(next.cpus[i].idle, previous.cpus[i].idle)), total))
-    }
-    let old: Map<u64, (u64, u64)> = Map.new()
-    for p in previous.procs { old.insert(p.pid, (p.started, p.ticks)) }
-    let total_delta = if previous.cpus.len() > 0 && next.cpus.len() > 0 { delta(next.cpus[0].total, previous.cpus[0].total) } else { 0 }
+priv fn read_cpus() -> Vec<Cpu> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    parse_cpus(read_bounded("/proc/stat", STAT_LIMIT)?)?
+}
+
+priv fn read_memory() -> Memory needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    parse_memory(read_bounded("/proc/meminfo", MEMINFO_LIMIT)?)?
+}
+
+priv fn read_processes() -> Vec<Process> needs { std.sys.Fs, Pages } fails { std.sys.IoError, std.Malformed } {
     let page_bytes = Pages.getpagesize()
     if page_bytes <= 0 { fail std.Malformed { at: 0 } }
     let page_size = page_bytes.to_u64()
+    let procs: Vec<Process> = []
     for entry in std.sys.Fs.list("/proc")? {
         if (std.num.parse_u64(entry.name) ?? 0) == 0 { continue }
         // Processes can exit or become unreadable between listing and reading.
         let text = std.sys.Fs.read_text("/proc/${entry.name}/stat") ?? continue
         let .Some(proc) = parse_process(text, page_size) else { continue }
-        if old.lookup(proc.pid) is .Some(prior) {
-            if prior.0 == proc.started { proc.cpu = ratio(delta(proc.ticks, prior.1) * (next.cpus.len() - 1), total_delta) }
+        procs.push(move proc)
+    }
+    move procs
+}
+
+priv fn rate(now: u64, before: u64, elapsed: u64) -> Option<u64> {
+    if elapsed == 0 || now < before { return .None }
+    .Some(((now - before).to_f64() * 1000000000.0 / elapsed.to_f64()).to_u64())
+}
+
+// `rebase` discards every baseline, as after a pause. A required group that cannot be read
+// keeps its previous values marked stale; without previous values this fails.
+pub fn sample(previous: Snapshot, rebase: bool) -> Snapshot needs { std.sys.Fs, Pages } fails { std.Malformed } {
+    let next = Snapshot { at: std.perf.now_ns() }
+    let cpus: Option<Vec<Cpu>> = try read_cpus()
+    match move cpus {
+        .Some(list) => { next.cpus = move list }
+        .None => {
+            if previous.cpus.is_empty() { fail std.Malformed { at: 0 } }
+            next.cpus = previous.cpus.clone()
+            next.cpu_stale = true
         }
-        next.procs.push(move proc)
+    }
+    let mem: Option<Memory> = try read_memory()
+    match move mem {
+        .Some(value) => { next.mem = move value }
+        .None => {
+            if previous.mem.total == 0 { fail std.Malformed { at: 0 } }
+            next.mem = previous.mem.clone()
+            next.mem_stale = true
+        }
+    }
+    let load: Option<str> = try read_bounded("/proc/loadavg", SCALAR_LIMIT)
+    if load is .Some(text) { next.load = parse_load(text) }
+    let up: Option<str> = try read_bounded("/proc/uptime", SCALAR_LIMIT)
+    if up is .Some(text) {
+        let fields = std.text.split_whitespace(text)
+        if fields.len() > 0 {
+            if hundredths(fields[0]) is .Some(value) { next.uptime = .Some(value / 100) }
+        }
+    }
+    let network: Option<str> = try std.sys.Fs.read_text("/proc/net/dev")
+    if network is .Some(text) { next.net = parse_net(text); next.net_ok = true }
+    if !rebase && previous.net_ok && next.net_ok {
+        let elapsed = delta(next.at, previous.at)
+        next.rx_rate = rate(next.net.rx, previous.net.rx, elapsed)
+        next.tx_rate = rate(next.net.tx, previous.net.tx, elapsed)
+    }
+
+    // Stale ticks are older than one interval, so recovery warms up rather than averaging
+    // across the outage.
+    let fresh = !rebase && !next.cpu_stale && !previous.cpu_stale
+    // A hotplug changes what the aggregate counts, so it and process CPU warm up again.
+    let comparable = fresh && same_cores(next.cpus, previous.cpus)
+    if fresh {
+        let by_id: Map<u64, Cpu> = Map.new()
+        for c in previous.cpus { if c.id is .Some(id) { by_id.insert(id, c) } }
+        for i in 0..next.cpus.len() {
+            if next.cpus[i].id is .Some(id) {
+                next.cpus[i].usage = .None
+                if by_id.lookup(id) is .Some(prior) { next.cpus[i].usage = cpu_usage(next.cpus[i], prior) }
+            } else if comparable {
+                next.cpus[i].usage = cpu_usage(next.cpus[i], previous.cpus[i])
+            }
+        }
+    }
+    let total_delta = if comparable && next.cpus[0].usage.is_some() { next.cpus[0].total - previous.cpus[0].total } else { 0 }
+
+    let procs: Option<Vec<Process>> = try read_processes()
+    match move procs {
+        .Some(list) => {
+            next.procs = move list
+            let old: Map<u64, (u64, u64)> = Map.new()
+            if !previous.procs_stale { for p in previous.procs { old.insert(p.pid, (p.started, p.ticks)) } }
+            for i in 0..next.procs.len() {
+                if old.lookup(next.procs[i].pid) is .Some(prior) {
+                    if total_delta > 0 && prior.0 == next.procs[i].started && next.procs[i].ticks >= prior.1 {
+                        let used = (next.procs[i].ticks - prior.1) * (next.cpus.len() - 1)
+                        next.procs[i].cpu = .Some(ratio(used, total_delta))
+                    }
+                }
+            }
+        }
+        .None => {
+            next.procs = previous.procs.clone()
+            next.procs_stale = true
+        }
     }
     move next
+}
+
+// One graph measurement covering the `span` ns up to `at`; an absent value is a gap.
+@derive(Copy)
+pub struct Point { pub at: u64 = 0, pub span: u64 = 0, pub value: Option<u64> = .None }
+
+pub const HISTORY_LIMIT: u64 = 180
+priv const WINDOW: u64 = 60000000000
+
+pub fn record(mut history: Vec<Point>, at: u64, value: Option<u64>) {
+    let span = if history.len() > 0 { delta(at, history[history.len() - 1].at) } else { 0 }
+    history.push(Point { at, span, value })
+    if history.len() > HISTORY_LIMIT { history = history.slice(history.len() - HISTORY_LIMIT, history.len()) }
+}
+
+// The 60 seconds ending at the newest point, one value per column. A column shows the peak of
+// the points that end in it; if none does, the measurement covering its middle.
+pub fn bucket(history: Vec<Point>, width: u64) -> Vec<Option<u64>> {
+    let peaks: Vec<Option<u64>> = []
+    let held: Vec<bool> = []
+    for _ in 0..width { peaks.push(.None); held.push(false) }
+    if history.is_empty() || width == 0 { return move peaks }
+    let end = history[history.len() - 1].at
+    for p in history {
+        let age = delta(end, p.at)
+        if age >= WINDOW { continue }
+        let column = (WINDOW - age - 1) * width / WINDOW
+        held[column] = true
+        if p.value is .Some(v) { peaks[column] = .Some(std.num.max(v, peaks[column] ?? 0)) }
+    }
+    for column in 0..width {
+        if held[column] { continue }
+        let middle = (column * 2 + 1) * WINDOW / (width * 2)
+        for p in history {
+            let age = delta(end, p.at)
+            if age >= WINDOW { continue }
+            let position = WINDOW - age
+            if middle <= position && middle + p.span > position { peaks[column] = p.value; break }
+        }
+    }
+    move peaks
 }
 
 pub fn sort_processes(mut data: Snapshot, mode: u64) {
@@ -124,6 +367,11 @@ pub fn sort_processes(mut data: Snapshot, mode: u64) {
     } else if mode == 2 {
         data.procs.sort_by { a, b => if a.name == b.name { a.pid.cmp(b.pid) } else { a.name.cmp(b.name) } }
     } else {
-        data.procs.sort_by { a, b => if a.cpu == b.cpu { a.pid.cmp(b.pid) } else { b.cpu.cmp(a.cpu) } }
+        // Unknown CPU orders with idle processes.
+        data.procs.sort_by { a, b =>
+            let x = a.cpu ?? 0
+            let y = b.cpu ?? 0
+            if x == y { a.pid.cmp(b.pid) } else { y.cmp(x) }
+        }
     }
 }

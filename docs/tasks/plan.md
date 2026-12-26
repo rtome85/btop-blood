@@ -1,6 +1,6 @@
 # Implementation Plan: Classic+ V1
 
-Status: approved by the user on 2026-12-26; implementation not started.
+Status: approved by the user on 2026-12-26; Tasks 1–3 implemented.
 Created 2026-12-26.
 
 Source spec: [Classic+ V1](../classic-plus/SPEC.md).
