@@ -121,8 +121,10 @@ priv fn panel(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, title: str, 
 
 priv fn meter(mut g: terminal.Grid, x: u64, y: u64, width: u64, usage: u64, color: u32) {
     let filled = std.num.min(width, (width * std.num.min(1000, usage) + 500) / 1000)
-    // A solid bar; `adapt` thins the track where colour cannot set it apart.
-    for i in 0..width { text(mut g, x + i, y, 1, "▄", if i < filled { color } else { TRACK }) }
+    // A solid bar, centred in its row like the frame's where the terminal draws sextants, and a
+    // lower half block elsewhere. `thin_tracks` thins the track where colour cannot set it apart.
+    let bar = if g.glyphs is .Octant { "🬋" } else { "▄" }
+    for i in 0..width { text(mut g, x + i, y, 1, bar, if i < filled { color } else { TRACK }) }
 }
 
 // One column per value, filled from the bottom up to `ceiling`: the top cell of each column
@@ -1039,10 +1041,12 @@ priv fn thin_tracks(mut g: terminal.Grid) {
     let plain = g.glyphs is .Ascii
     for row in 0..g.rows {
         for col in 0..g.cols {
-            if terminal.cell_text(g, col, row) != "▄" { continue }
+            let bar = terminal.cell_text(g, col, row)
+            if bar != "▄" && bar != "🬋" { continue }
             let style = terminal.cell_style(g, col, row)
             let empty = terminal.pack_color(style.fg) == track
-            let mark = if plain { if empty { "." } else { "=" } } else if empty { "▁" } else { "▄" }
+            let thin = if bar == "🬋" { "─" } else { "▁" }
+            let mark = if plain { if empty { "." } else { "=" } } else if empty { thin } else if thin == "─" { "🬋" } else { "▄" }
             put(mut g, col, row, 1, mark, style)
         }
     }

@@ -1377,6 +1377,11 @@ test "a short meter rounds to the nearest cell" {
     state.mono = true
     let out = painted(state, "xterm", "", .None, 144, 44)
     assert out.contains("C0  ▄▁▁▁▁▁▁ 15%") && out.contains("C1  ▁▁▁▁▁▁▁  2%")
+    // A terminal that draws sextants gets the centred bar, and a centred track without colour.
+    let centred = painted(state, "xterm", "", .Some("octant"), 144, 44)
+    assert centred.contains("C0  🬋────── 15%") && centred.contains("C1  ───────  2%")
+    state.mono = false
+    assert painted(state, "xterm", "", .Some("octant"), 144, 44).contains("C0  🬋🬋🬋🬋🬋🬋🬋 15%")
     assert painted(state, "xterm", "", .None, 80, 24).contains("14.5%")
 }
 
