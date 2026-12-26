@@ -115,7 +115,7 @@ if __name__ == "__main__":
     for mode in MODES:
         exercise(b"\x03", mode)
     snapshot = subprocess.run([str(BINARY), "--once"], capture_output=True, timeout=8, check=True)
-    assert b"processes" in snapshot.stdout and b"memory" in snapshot.stdout
+    assert b"processes" in snapshot.stdout and b"2 mem" in snapshot.stdout
     assert b"\x1b" not in snapshot.stdout, "plain snapshot contains escape sequences"
     no_tty = subprocess.run([str(BINARY)], capture_output=True, timeout=8)
     assert no_tty.returncode == 1 and b"interactive terminal required" in no_tty.stderr

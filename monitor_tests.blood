@@ -67,8 +67,8 @@ test "dashboard renders panels at wide and minimum sizes and handles resize" {
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
     draw(mut screen.grid, state)
     let wide = grid_text(screen.grid)
-    assert wide.contains("cpu") && wide.contains("memory") && wide.contains("network")
-    assert wide.contains("processes") && wide.contains("worker") && wide.contains("42.5%")
+    assert wide.contains("1 cpu") && wide.contains("2 mem") && wide.contains("3 net")
+    assert wide.contains("4 proc") && wide.contains("worker") && wide.contains("42.5%")
     assert screen.present(1) > 0
     screen.fit(80, 24)
     draw(mut screen.grid, state)
@@ -153,12 +153,12 @@ test "scrolling stops at the last page and moves up immediately" {
     for i in 0..30 {
         state.data.procs.push(Process { pid: i + 100, name: "worker", state: "S", ticks: 0, started: 0, rss: 0 })
     }
-    let visible = process_capacity(40)
-    assert visible == 18
+    let visible = table_rows(120, 40)
+    assert visible == 17
     for _ in 0..100 { let _ = handle(mut state, .Key { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS }, visible) }
-    assert state.rank == 30 && state.offset == 13
+    assert state.rank == 30 && state.offset == 14
     let _ = handle(mut state, .Key { code: terminal.KEY_UP, mods: 0, kind: terminal.KEY_PRESS }, visible)
-    assert state.rank == 29 && state.offset == 13
+    assert state.rank == 29 && state.offset == 14
     // A shorter window keeps the selection on screen; the resize prompt moves nothing.
     settle(mut state, 4)
     assert state.offset == 26
@@ -166,7 +166,7 @@ test "scrolling stops at the last page and moves up immediately" {
     let _ = handle(mut state, .Key { code: terminal.KEY_UP, mods: 0, kind: terminal.KEY_PRESS }, 0)
     assert state.rank == 29 && state.offset == 26
     settle(mut state, visible)
-    assert state.offset == 13
+    assert state.offset == 14
 }
 
 
@@ -260,7 +260,7 @@ test "warming CPU reads as unknown, never zero" {
     draw(mut screen.grid, state)
     let out = grid_text(screen.grid)
     assert out.contains("TOTAL  --")
-    assert out.contains(" 7 ")
+    assert out.contains("C7 ")
     assert !out.contains("0.0%")
 }
 
@@ -300,15 +300,15 @@ test "memory panel shows disabled swap and unknowns, and fits the minimum size" 
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
     draw(mut screen.grid, state)
     let wide = grid_text(screen.grid)
-    assert wide.contains("SWAP disabled") && wide.contains("free       1.0 GiB") && wide.contains("cache      2.0 GiB")
+    assert wide.contains("swap   disabled") && wide.contains("Free    1.0 GiB") && wide.contains("Cache   2.0 GiB")
     state.data.mem = Memory { total: 1024 }
     draw(mut screen.grid, state)
     let unknown = grid_text(screen.grid)
-    assert unknown.contains("RAM  -- / 1.0 KiB") && unknown.contains("SWAP -- / --") && unknown.contains("available  --")
+    assert unknown.contains("Total   1.0 KiB") && unknown.contains("Used    --") && unknown.contains("swap   --/--") && unknown.contains("Avail   --")
     screen.fit(80, 24)
     draw(mut screen.grid, state)
     let small = grid_text(screen.grid)
-    assert small.contains("RAM  --") && !small.contains("cache")
+    assert small.contains("RAM -- / 1.0 KiB") && !small.contains("cache")
 }
 
 priv const SECOND: u64 = 1000000000
@@ -386,7 +386,7 @@ test "a failed required read goes stale, leaves a gap and warms up after recover
         let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 80, 24)
         draw(mut screen.grid, state)
         let out = grid_text(screen.grid)
-        assert out.contains("STALE") && !out.contains("LIVE") && out.contains("memory · STALE")
+        assert out.contains("STALE") && !out.contains("LIVE") && out.contains("2 mem · STALE")
 
         std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
         proc_fixture(300)?
@@ -499,7 +499,7 @@ test "the User column appears where it fits" {
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
     draw(mut screen.grid, state)
     let wide = grid_text(screen.grid)
-    assert wide.contains("USER") && wide.contains("alice") && wide.contains("16.0 KiB")
+    assert wide.contains("User") && wide.contains("alice") && wide.contains("16K")
     screen.fit(80, 24)
     draw(mut screen.grid, state)
     assert !grid_text(screen.grid).contains("alice")
@@ -588,11 +588,11 @@ test "the selected row is marked and the range is shown" {
     for i in 0..30 { state.data.procs.push(proc_row(i + 100, 1, "idle", .Some(0), 0)) }
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
     draw(mut screen.grid, state)
-    assert grid_text(screen.grid).contains("›     42") && grid_text(screen.grid).contains("1 of 31 · rows 1-18")
+    assert grid_text(screen.grid).contains("›     42") && grid_text(screen.grid).contains("1 of 31 · rows 1-17")
     for _ in 0..20 { let _ = handle(mut state, .Key { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS }, 18) }
     draw(mut screen.grid, state)
     let out = grid_text(screen.grid)
-    assert out.contains("›    119") && out.contains("21 of 31 · rows 4-21") && !out.contains("worker")
+    assert out.contains("›    119") && out.contains("21 of 31 · rows 5-21") && !out.contains("worker")
 }
 
 test "the filter matches name, PID and user literally, folding only ASCII case" {
@@ -721,13 +721,13 @@ test "no match selects nothing and says so; counts follow the filter" {
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
     draw(mut screen.grid, state)
     let some = grid_text(screen.grid)
-    assert some.contains("processes · 2/4") && some.contains("filter /al▏") && some.contains("alps") && !some.contains("gamma")
+    assert some.contains("2/4 processes") && some.contains("filter /al▏") && some.contains("alps") && !some.contains("gamma")
     type_text(mut state, "zz")
     assert state.selected.is_none() && state.rank == 0
     tap(mut state, terminal.KEY_ENTER)
     draw(mut screen.grid, state)
     let none = grid_text(screen.grid)
-    assert none.contains("No matching processes") && none.contains("processes · 0/4") && none.contains("filter /alzz") && !none.contains("›")
+    assert none.contains("No matching processes") && none.contains("0/4 processes") && none.contains("filter /alzz") && !none.contains("›")
     screen.fit(80, 24)
     state.query = "é".replace("é", "ééééééééééééééééééééééééééééééééééééééééééééééééééééEND")
     tap(mut state, '/')
@@ -985,7 +985,7 @@ test "focus, footer and help show the real commands at full and minimum sizes" {
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 80, 24)
     draw(mut screen.grid, state)
     let normal = grid_text(screen.grid)
-    for part in ["1 cpu", "2 memory", "3 network", "4 processes · 1 · cpu ↓ · flat", "q quit  / filter  ? help  ↑↓ select  Enter inspect", "╔"] {
+    for part in ["1 cpu", "2 mem", "3 net", "4 proc", "filter: all  cpu ↓  flat", "1 process", "q quit  / filter  ? help  ↑↓ select  Enter inspect", "╔"] {
         assert normal.contains(part)
     }
     state.focus = .Net
@@ -1007,4 +1007,99 @@ test "focus, footer and help show the real commands at full and minimum sizes" {
     draw(mut screen.grid, state)
     let full = grid_text(screen.grid)
     assert state.scroll == 0 && full.contains("q / Ctrl-C    Quit; q only when nothing is open") && full.contains("No process control.") && !full.contains("lines 1-")
+}
+
+priv fn apart(a: Area, b: Area) -> bool {
+    a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+}
+
+// Panels stay inside the gutters and clear of each other, the header and the footer.
+priv fn sound(cols: u64, rows: u64) -> bool {
+    let .Some(at) = layout(cols, rows) else { return false }
+    let panels = [at.cpu, at.mem, at.net, at.proc]
+    for i in 0..panels.len() {
+        let p = panels[i]
+        if p.x < 2 || p.x + p.w > cols - 2 || p.y < 2 || p.y + p.h > rows - 3 { return false }
+        for j in i + 1..panels.len() {
+            if !apart(p, panels[j]) { return false }
+        }
+    }
+    table_rows(cols, rows) >= 4
+}
+
+test "the reference viewport has the declared cell allocation" {
+    let .Some(at) = layout(144, 44) else { assert false; return }
+    assert at.full
+    assert at.cpu.x == 2 && at.cpu.y == 2 && at.cpu.w == 140 && at.cpu.h == 14
+    assert at.mem.x == 2 && at.mem.y == 17 && at.mem.w == 57 && at.mem.h == 12
+    assert at.net.x == 2 && at.net.y == 30 && at.net.w == 57 && at.net.h == 11
+    assert at.proc.x == 61 && at.proc.y == 17 && at.proc.w == 81 && at.proc.h == 24
+}
+
+test "panels never overlap at any supported size, and smaller terminals have none" {
+    for cols in 80..181 {
+        for rows in 24..61 { assert sound(cols, rows) }
+    }
+    let .Some(small) = layout(80, 24) else { assert false; return }
+    assert !small.full && small.cpu.h == 8 && small.mem.h == 5 && small.net.h == 4 && small.proc.h == 10
+    assert layout(119, 36) is .Some(narrow) && !narrow.full
+    assert layout(120, 35) is .Some(short) && !short.full
+    assert layout(120, 36) is .Some(full) && full.full
+    assert layout(79, 24).is_none() && layout(80, 23).is_none() && table_rows(79, 24) == 0
+}
+
+// Sixteen cores, every optional reading at its widest and more processes than fit.
+priv fn crowded() -> State {
+    let state = fixture()
+    let cpus: Vec<Cpu> = [Cpu { usage: .Some(1000) }]
+    for i in 0..16 { cpus.push(Cpu { id: .Some(i), usage: .Some(1000) }) }
+    state.data.cpus = move cpus
+    let procs: Vec<Process> = []
+    for i in 0..40 {
+        procs.push(Process {
+            pid: 4000000 + i, name: "a-very-long-process-name-that-will-not-fit-anywhere", state: "R",
+            ticks: 0, started: i, rss: 1023 * 1024 * 1024, cpu: .Some(16000), user: "a-long-user-name"
+        })
+    }
+    state.data.procs = move procs
+    let huge = 1023 * 1073741824 + 966367642
+    state.data.mem = Memory {
+        total: huge, available: .Some(huge), used: .Some(huge), free: .Some(huge), cache: .Some(huge),
+        swap_total: .Some(huge), swap_free: .Some(0), swap_used: .Some(huge)
+    }
+    state.data.load = .Some(Load { one: 12345, five: 12345, fifteen: 12345 })
+    state.hw.root = .Some(Capacity { total: huge, used: huge, available: huge })
+    state.hw.io = RootIo { device: "nvme0n1p2", read_rate: .Some(huge), write_rate: .Some(huge) }
+    state.data.rx_rate = .Some(1047552)
+    state.data.tx_rate = .Some(1047552)
+    state.clock = "23:59:59"
+    move state
+}
+
+priv fn screen_text(state: State, cols: u16, rows: u16) -> str {
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, cols, rows)
+    draw(mut screen.grid, state)
+    grid_text(screen.grid)
+}
+
+test "numbers keep their last digit and unit at every reference size" {
+    let state = crowded()
+    let sizes: Vec<(u16, u16)> = [(80, 24), (100, 30), (120, 36), (120, 40), (144, 44), (160, 50)]
+    for size in sizes {
+        let out = screen_text(state, size.0, size.1)
+        for part in ["4000000", "1600.0", "1023M", "100.0%", "↓ 1023.0 KiB/s", "↑ 1023.0 KiB/s", "40 processes", "23:59:59  [1s]", "q quit", "/ filter", "? help", "LIVE"] {
+            if part.starts_with("↓") && size.1 >= 36 && size.0 >= 120 { continue }
+            assert out.contains(part)
+        }
+        // Every row ends at or before the right gutter.
+        for line in out.lines() { assert line.ends_with("  ") }
+    }
+    let full = screen_text(state, 144, 44)
+    for part in ["1023.9 GiB", "1023.9G/1023.9G", "1023.9 GiB/s", "load 123.45 123.45 123.45", "16 logical cores", "C15 ", "disks · nvme0n1p2", "1023.0 KiB/s", "User", "a-long-use"] {
+        assert full.contains(part)
+    }
+    let small = screen_text(state, 80, 24)
+    assert small.contains("showing 8 of 16") && small.contains("RAM 1023.9 GiB / 1023.9 GiB")
+    assert small.contains("load 123.45 123.45 123.45") && !small.contains("User")
+    assert small.contains("rows 1-6") && small.contains("4000005") && !small.contains("4000006")
 }
