@@ -1,13 +1,20 @@
 namespace btop
 
-priv const BG: u32 = 0x0b1018
-priv const INK: u32 = 0xc6d2e0
-priv const MUTED: u32 = 0x71839b
-priv const CYAN: u32 = 0x59d8e6
-priv const GREEN: u32 = 0xa2e57b
-priv const PURPLE: u32 = 0xb7a1f1
-priv const GOLD: u32 = 0xf3cb78
-priv const SELECTED: u32 = 0x24405a
+priv const BG: u32 = 0x242633
+priv const INK: u32 = 0xd8dee8
+priv const MUTED: u32 = 0x9ba4b5
+priv const RULE: u32 = 0x51576a
+priv const TRACK: u32 = 0x3b4050
+priv const PURPLE: u32 = 0xc6a0f6
+priv const GREEN: u32 = 0xa6da95
+priv const RED: u32 = 0xed8796
+priv const TEAL: u32 = 0x8bd5ca
+priv const GOLD: u32 = 0xeed49f
+// The frame's translucent fills, blended over the ground.
+priv const SELECTED: u32 = 0x333f46
+priv const HEADING: u32 = 0x2b2d39
+priv const GRID: u32 = 0x2f313d
+priv const DIVIDER: u32 = 0x393a46
 
 pub fn percent(tenths: u64) -> str { "${tenths / 10}.${tenths % 10}%" }
 
@@ -30,17 +37,36 @@ pub fn amount(bytes: Option<u64>) -> str {
     human(value)
 }
 
+// One decimal and a one-letter binary unit, for places too narrow for `human`.
+priv fn short(bytes: u64) -> str { human(bytes).replace(" KiB", "K").replace(" MiB", "M").replace(" GiB", "G").replace(" TiB", "T").replace(" B", "B") }
+
+// The process table's memory column: whole kibibytes and mebibytes, one decimal above.
+pub fn compact(bytes: u64) -> str {
+    let units = ["B", "K", "M", "G", "T"]
+    let value = bytes.to_f64()
+    let unit: u64 = 0
+    while value >= 1024.0 && unit < 4 { value /= 1024.0; unit += 1 }
+    if unit < 3 { return "${value.to_u64()}${units[unit]}" }
+    let tenth = (value * 10.0).to_u64()
+    "${tenth / 10}.${tenth % 10}${units[unit]}"
+}
+
 pub fn speed(rate: Option<u64>) -> str {
     let .Some(value) = rate else { return "--" }
     "${human(value)}/s"
 }
 
-priv fn stale(flag: bool) -> str { if flag { " · STALE" } else { "" } }
+// What a panel's title says about its readings: kept from a failed read, or frozen.
+priv fn condition(s: State, stale: bool) -> str {
+    if stale { " · STALE" } else if s.paused { " · PAUSED" } else { "" }
+}
 
 priv fn status(s: State) -> str {
     let old = s.data.cpu_stale || s.data.mem_stale
     if s.paused { if old { "PAUSED · STALE" } else { "PAUSED" } } else if old { "STALE" } else { "LIVE · 1s" }
 }
+
+priv fn width_of(s: str) -> u64 { std.text.str_width(s) }
 
 pub fn load_reading(load: Option<Load>) -> str {
     let .Some(l) = load else { return "load --" }
@@ -51,7 +77,7 @@ priv fn hundredth(n: u64) -> str { "${n / 100}.${n % 100 / 10}${n % 10}" }
 
 pub fn pad(s: str, width: u64) -> str {
     let out: str = ""
-    for _ in s.len()..width { out.push(" ") }
+    for _ in width_of(s)..width { out.push(" ") }
     out.push(s)
     move out
 }
@@ -62,6 +88,10 @@ priv fn ink(color: u32, ground: u32) -> terminal.Style {
 
 priv fn pen(color: u32) -> terminal.Style { ink(color, BG) }
 
+priv fn heavy(color: u32, ground: u32) -> terminal.Style {
+    terminal.style_full(terminal.hex_color(color), terminal.hex_color(ground), terminal.ATTR_BOLD)
+}
+
 priv fn put(mut g: terminal.Grid, x: u64, y: u64, width: u64, s: str, style: terminal.Style) {
     let _ = terminal.put_str_clipped(mut g, x, y, width, s, style)
 }
@@ -70,30 +100,89 @@ priv fn text(mut g: terminal.Grid, x: u64, y: u64, width: u64, s: str, color: u3
     let _ = terminal.put_str_clipped(mut g, x, y, width, s, pen(color))
 }
 
+priv fn bold(mut g: terminal.Grid, x: u64, y: u64, width: u64, s: str, color: u32) {
+    put(mut g, x, y, width, s, heavy(color, BG))
+}
+
+// Text set against the right edge of a span, or left out when it does not fit whole.
+priv fn right(mut g: terminal.Grid, x: u64, y: u64, width: u64, s: str, color: u32) {
+    let size = width_of(s)
+    if size <= width { text(mut g, x + width - size, y, size, s, color) }
+}
+
 // The focused panel has a double border, which needs no colour to be seen.
 priv fn panel(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, title: str, color: u32, focused: bool = false) {
     let border: terminal.Border = if focused { .Double } else { .Rounded }
     terminal.draw_box(mut g, terminal.rect(x, y, w, h), border, pen(color))
-    text(mut g, x + 2, y, delta(w, 4), " $title ", color)
+    bold(mut g, x + 2, y, delta(w, 4), " $title ", color)
 }
 
 priv fn meter(mut g: terminal.Grid, x: u64, y: u64, width: u64, usage: u64, color: u32) {
-    let filled = std.num.min(width, width * std.num.min(1000, usage) / 1000)
-    for i in 0..width { text(mut g, x + i, y, 1, if i < filled { "━" } else { "╌" }, if i < filled { color } else { 0x263344 }) }
+    let filled = std.num.min(width, (width * std.num.min(1000, usage) + 500) / 1000)
+    // A solid bar, centred in its row like the frame's where the terminal draws sextants, and a
+    // lower half block elsewhere. `thin_tracks` thins the track where colour cannot set it apart.
+    let bar = if g.glyphs is .Octant { "🬋" } else { "▄" }
+    for i in 0..width { text(mut g, x + i, y, 1, bar, if i < filled { color } else { TRACK }) }
 }
 
-priv fn graph(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, history: Vec<Point>) {
-    let columns = bucket(history, w)
-    let glyphs = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
-    for col in 0..w {
-        let .Some(usage) = columns[col] else { continue }
-        // A measured zero keeps a baseline so it stays distinct from a gap.
-        let level = std.num.max(1, std.num.min(1000, usage) * h * 8 / 1000)
-        for row in 0..h {
-            let amount = std.num.min(8, delta(level, (h - row - 1) * 8))
-            text(mut g, x + col, y + row, 1, glyphs[amount], if row < h / 3 { GOLD } else { CYAN })
+// btop's dot graph: one braille column per value, filled from the foot up to `ceiling` with
+// four dot rows to a cell. Each row of cells takes its own step of `stops`, bottom colour first;
+// without `blend` it takes the nearest stop, for terminals of sixteen colours. An absent value
+// leaves the column empty, and a measured zero keeps a row of dots so it stays distinct from a gap.
+pub fn graph(mut g: terminal.Grid, x: u64, y: u64, h: u64, columns: Vec<Option<u64>>, ceiling: u64, stops: Vec<u32>, blend: bool = true) {
+    let plain = g.glyphs is .Ascii
+    for col in 0..columns.len() {
+        let .Some(value) = columns[col] else { continue }
+        let level = std.num.max(1, std.num.min(value, ceiling) * h * 4 / ceiling)
+        let top = h - (level + 3) / 4
+        for row in top..h {
+            let dots = std.num.min(4, level - (h - row - 1) * 4)
+            let mark = if plain { if dots > 2 { ":" } else { "." } } else if dots == 1 { "⣀" } else if dots == 2 { "⣤" } else if dots == 3 { "⣶" } else { "⣿" }
+            put(mut g, x + col, y + row, 1, mark, pen(shade(stops, h - row - 1, h, blend)))
         }
     }
+}
+
+// The colour of the cell row `up` rows above the foot of a plot of `h` rows.
+priv fn shade(stops: Vec<u32>, up: u64, h: u64, blend: bool) -> u32 {
+    if h < 2 || stops.len() < 2 { return stops[0] }
+    // How far up the ramp, in 256ths of a step between stops.
+    let at = up * (stops.len() - 1) * 256 / (h - 1)
+    if !blend { return stops[(at + 128) / 256] }
+    let under = std.num.min(at / 256, stops.len() - 2)
+    let over = at - under * 256
+    let mixed: u32 = 0
+    for shift in [65536u64, 256, 1] {
+        let low = (stops[under].to_u64() / shift) % 256
+        let high = (stops[under + 1].to_u64() / shift) % 256
+        mixed += (((low * (256 - over) + high * over) / 256) * shift).to_u32()
+    }
+    mixed
+}
+
+// The smallest power of two, at least 1 KiB/s, that holds every visible rate.
+pub fn rx_ceiling(columns: Vec<Option<u64>>) -> u64 {
+    let peak: u64 = 0
+    for column in columns {
+        if column is .Some(value) { peak = std.num.max(peak, value) }
+    }
+    let ceiling: u64 = 1024
+    while ceiling < peak && ceiling < 4611686018427387904 { ceiling *= 2 }
+    ceiling
+}
+
+priv fn unmeasured(columns: Vec<Option<u64>>) -> bool {
+    for column in columns {
+        if column.is_some() { return false }
+    }
+    true
+}
+
+// The plot's time span under `width` columns, or nothing where both ends cannot be named.
+priv fn time_axis(mut g: terminal.Grid, x: u64, y: u64, width: u64) {
+    if width < 12 { return }
+    text(mut g, x, y, 4, "-60s", MUTED)
+    text(mut g, x + width - 3, y, 3, "now", MUTED)
 }
 
 priv fn degrees(reading: Gauge) -> str {
@@ -157,11 +246,11 @@ priv fn soc_power(gpu: Option<Gpu>) -> str {
 }
 
 // Clock, temperature and power, tightened to fit so no unit is cut off.
-pub fn cpu_line(hw: Hardware, width: u64) -> str {
+pub fn cpu_line(hw: Hardware, width: u64, gap: str = "  ") -> str {
     let clock = hertz(hw.frequency)
     let temp = cpu_degrees(hw.cpu_temp)
     let watts = soc_power(hw.gpu)
-    let long = "$clock  $temp  $watts"
+    let long = "$clock$gap$temp$gap$watts"
     if std.text.str_width(long) <= width { return move long }
     "${clock.replace(" GHz", "GHz")} $temp ${watts.replace(" W", "W")}"
 }
@@ -189,135 +278,534 @@ priv fn gpu_sources(gpu: Option<Gpu>) -> str {
     "GPU: busy ${source(found.busy)} · VRAM $vram · temp ${source(found.temp)}"
 }
 
-priv fn cpu_panel(mut g: terminal.Grid, s: State, h: u64) {
-    let w = g.cols
-    let split = w / 2
-    let usage = s.data.cpus[0].usage
-    let device = if s.hw.gpu is .Some(gpu) { " · ${gpu.name}" } else { "" }
-    panel(mut g, 1, 2, w - 2, h, "1 cpu · ${delta(s.data.cpus.len(), 1)} logical${stale(s.data.cpu_stale)}$device", CYAN, s.focus is .Cpu)
-    text(mut g, 4, 3, split - 7, s.model, INK)
-    text(mut g, 4, 4, split - 7, cpu_line(s.hw, split - 7), INK)
-    text(mut g, 4, 5, split - 7, gpu_line(s.hw.gpu, split - 7), PURPLE)
-    text(mut g, 4, 6, 14, "TOTAL  ${reading(usage)}", CYAN)
-    meter(mut g, 19, 6, split - 23, usage ?? 0, CYAN)
-    graph(mut g, 4, 7, split - 8, h - 6, s.history)
-    let cores = delta(s.data.cpus.len(), 1)
-    let visible = std.num.min(cores, (h - 3) * 2)
-    let cw = (w - split - 5) / 2
+// A rectangle of cells.
+@derive(Copy)
+pub struct Area { pub x: u64 = 0, pub y: u64 = 0, pub w: u64 = 0, pub h: u64 = 0 }
+
+// Where every panel goes. Drawing and the keyboard viewport both read it.
+pub struct Layout {
+    pub full: bool = false,
+    pub cpu: Area = Area {}, pub mem: Area = Area {}, pub net: Area = Area {}, pub proc: Area = Area {}
+}
+
+// Absent below 80 × 24. Columns 0-1 and the last two are gutters and the footer is the last two
+// rows. The full profile follows the reference frame: the header on row 1, panels stacked
+// without gap rows and a rule over the footer. The compact one has the header on row 0 and a
+// row between panels.
+pub fn layout(cols: u64, rows: u64) -> Option<Layout> {
+    if cols < 80 || rows < 24 { return .None }
+    let full = cols >= 120 && rows >= 36
+    let width = cols - 4
+    let cpu_h = if full { std.num.clamp(rows * 14 / 44, 12, 18) } else { std.num.clamp(rows / 3, 8, 11) }
+    let top: u64 = if full { 3 } else { 2 }
+    let gap: u64 = if full { 0 } else { 1 }
+    let y = top + cpu_h + gap
+    let h = rows - y - 3
+    let left = width * 41 / 100
+    let mem_h = if full { std.num.clamp(h * 13 / 24, 10, 16) } else { h / 2 }
+    .Some(Layout {
+        full,
+        cpu: Area { x: 2, y: top, w: width, h: cpu_h },
+        mem: Area { x: 2, y, w: left, h: mem_h },
+        net: Area { x: 2, y: y + mem_h + gap, w: left, h: h - mem_h - gap },
+        proc: Area { x: left + 4, y, w: width - left - 2, h }
+    })
+}
+
+// Rows of the process panel that are not process rows: borders, the control line and the column
+// heading and, in the full profile, the blank rows around the control line and the range line.
+priv fn process_rows(at: Layout) -> u64 { at.proc.h - if at.full { 7 } else { 4 } }
+
+// Process rows on screen; none behind the resize prompt.
+pub fn table_rows(cols: u64, rows: u64) -> u64 {
+    let .Some(at) = layout(cols, rows) else { return 0 }
+    process_rows(at)
+}
+
+// The GPU strip: in the full profile its name, a utilization meter and the readings.
+priv fn gpu_strip(mut g: terminal.Grid, gpu: Option<Gpu>, x: u64, y: u64, width: u64, full: bool) {
+    let .Some(found) = gpu else { text(mut g, x, y, width, gpu_line(.None, width), MUTED); return }
+    if !full { text(mut g, x, y, width, gpu_line(gpu, width), GREEN); return }
+    let memory: str = "VRAM N/A"
+    if found.vram_used is .Value(used) {
+        if found.vram_total is .Value(total) { memory = "${gibibytes(used)}/${gibibytes(total)}G" }
+    }
+    let readings = "${load_percent(found.busy)}  $memory  ${degrees(found.temp)}"
+    let size = width_of(readings)
+    let name = std.num.min(width_of(found.name), delta(width, size + 7))
+    text(mut g, x, y, 3, "GPU", MUTED)
+    text(mut g, x + 5, y, name, found.name, INK)
+    // The meter starts at the frame's column, or after a longer name, and is left out when
+    // what remains is too little to read.
+    let from = std.num.max(x + 21, x + 7 + name)
+    let bar = std.num.min(17, delta(x + width, from + 2 + size))
+    if bar < 4 { right(mut g, x, y, width, readings, GREEN); return }
+    let used: u64 = 0
+    if found.busy is .Value(tenths) { used = tenths.to_u64() }
+    meter(mut g, from, y, bar, used, GREEN)
+    text(mut g, from + bar + 2, y, size, readings, GREEN)
+}
+
+// Cores in up to four columns, spread onto every other row when there is room. The full profile
+// has seven-cell meters and whole percentages; the compact one keeps a decimal.
+priv fn core_grid(mut g: terminal.Grid, cpus: Vec<Cpu>, x: u64, y: u64, width: u64, rows: u64, full: bool) -> u64 {
+    let cores = delta(cpus.len(), 1)
+    let across = std.num.clamp(width / if full { 13 } else { 16 }, 1, 4)
+    let cell = width / across
+    let visible = std.num.min(cores, rows * across)
+    let step: u64 = if (visible + across - 1) / across * 2 <= rows + 1 { 2 } else { 1 }
     for i in 0..visible {
-        let x = split + (i % 2) * cw
-        let y = 4 + i / 2
-        let core = s.data.cpus[i + 1]
-        text(mut g, x, y, 4, pad("${core.id ?? i}", 2), MUTED)
-        meter(mut g, x + 3, y, delta(cw, 11), core.usage ?? 0, GREEN)
-        text(mut g, x + cw - 7, y, 7, pad(reading(core.usage), 6), INK)
+        let cx = x + (i % across) * width / across
+        let cy = y + i / across * step
+        let core = cpus[i + 1]
+        text(mut g, cx, cy, 4, "C${core.id ?? i}", MUTED)
+        if full {
+            let bar = std.num.min(7, delta(cell, 9))
+            meter(mut g, cx + 4, cy, bar, core.usage ?? 0, PURPLE)
+            let share: str = "--"
+            if core.usage is .Some(tenths) { share = "${(tenths + 5) / 10}%" }
+            text(mut g, cx + 5 + bar, cy, 4, pad(share, 3), PURPLE)
+        } else {
+            meter(mut g, cx + 4, cy, delta(cell, 12), core.usage ?? 0, PURPLE)
+            text(mut g, cx + delta(cell, 8), cy, 6, pad(reading(core.usage), 6), PURPLE)
+        }
     }
-    if visible < cores { text(mut g, split, 3, w - split - 4, "$visible of $cores cores shown", MUTED) }
+    visible
 }
 
-priv fn memory_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
-    panel(mut g, x, y, w, h, "2 memory${stale(s.data.mem_stale)}", PURPLE, s.focus is .Mem)
-    let mem = s.data.mem
-    text(mut g, x + 2, y + 1, w - 4, "RAM  ${amount(mem.used)} / ${human(mem.total)}", INK)
-    meter(mut g, x + 2, y + 2, w - 4, ratio(mem.used ?? 0, mem.total), PURPLE)
-    text(mut g, x + 2, y + 3, w - 4, "available  ${amount(mem.available)}", MUTED)
-    let disabled = if mem.swap_total is .Some(size) { size == 0 } else { false }
-    let swap = if disabled { "SWAP disabled" } else { "SWAP ${amount(mem.swap_used)} / ${amount(mem.swap_total)}" }
-    if h > 5 { text(mut g, x + 2, y + 4, w - 4, swap, INK) }
-    if h >= 13 {
-        if !disabled { meter(mut g, x + 2, y + 5, w - 4, ratio(mem.swap_used ?? 0, mem.swap_total ?? 0), PURPLE) }
-        text(mut g, x + 2, y + 6, w - 4, "free       ${amount(mem.free)}", MUTED)
-        text(mut g, x + 2, y + 7, w - 4, "cache      ${amount(mem.cache)}", MUTED)
-        root_rows(mut g, s, x + 2, y + 8, w - 4, 4)
-    } else if h > 6 {
-        root_rows(mut g, s, x + 2, y + 5, w - 4, h - 6)
+// The full profile scales and dates the trace; the compact one gives it every cell.
+priv fn cpu_plot(mut g: terminal.Grid, s: State, full: bool, x: u64, y: u64, width: u64, height: u64) {
+    let left: u64 = if full { 4 } else { 0 }
+    let rows: u64 = if full { height - 1 } else { height }
+    let columns = bucket(s.history, width - left)
+    // Faint rules at the top and the middle of the scale, under the trace.
+    if full {
+        for i in left..width {
+            text(mut g, x + i, y, 1, "─", GRID)
+            text(mut g, x + i, y + rows / 2, 1, "─", GRID)
+        }
+    }
+    graph(mut g, x + left, y, rows, columns, 1000, [PURPLE, TEAL, GREEN], !s.basic)
+    if unmeasured(columns) { text(mut g, x + left, y + rows - 1, width - left, "warming up", MUTED) }
+    if full {
+        text(mut g, x, y, 4, "100%", MUTED)
+        text(mut g, x + 1, y + rows - 1, 1, "0", MUTED)
+        time_axis(mut g, x + left, y + rows, width - left)
     }
 }
 
-// Rates of the root device, named where the whole name fits.
+// Download only; upload is a number. The full profile adds the scale and the time span.
+priv fn rx_plot(mut g: terminal.Grid, s: State, full: bool, x: u64, y: u64, width: u64, height: u64) {
+    let left: u64 = if full { 4 } else { 0 }
+    let rows: u64 = if full { height - 1 } else { height }
+    if width < left + 8 { return }
+    let columns = bucket(s.rx_history, width - left)
+    let ceiling = rx_ceiling(columns)
+    if full {
+        for i in left..width {
+            text(mut g, x + i, y, 1, "─", GRID)
+            text(mut g, x + i, y + rows / 2, 1, "─", GRID)
+        }
+    }
+    graph(mut g, x + left, y, rows, columns, ceiling, [PURPLE, RED], !s.basic)
+    if unmeasured(columns) { text(mut g, x + left, y + rows - 1, width - left, "warming up", MUTED) }
+    if full {
+        text(mut g, x, y, 4, compact(ceiling), MUTED)
+        text(mut g, x + 1, y + rows - 1, 1, "0", MUTED)
+        time_axis(mut g, x + left, y + rows, width - left)
+        if width - left >= 18 { text(mut g, x + left + (width - left) / 2 - 1, y + rows, 2, "RX", RED) }
+    }
+}
+
+// The count of cores and, where both fit, the load averages. Returns whether they did.
+priv fn core_header(mut g: terminal.Grid, s: State, x: u64, y: u64, width: u64, shown: u64, gap: str) -> bool {
+    let cores = delta(s.data.cpus.len(), 1)
+    let count = if shown < cores { "showing $shown of $cores" } else { "$cores logical cores" }
+    text(mut g, x, y, width, count, MUTED)
+    let load = load_reading(s.data.load).replace(" ", gap)
+    let fits = width_of(count) + 2 + width_of(load) <= width
+    if fits { right(mut g, x, y, width, load, MUTED) }
+    fits
+}
+
+// The reference frame's arrangement: history under the total on the left, cores over the GPU on
+// the right.
+priv fn cpu_wide(mut g: terminal.Grid, s: State, box: Area) -> bool {
+    let x = box.x + 2
+    let y = box.y + 1
+    let inner = box.w - 4
+    let left = inner / 2 - 4
+    text(mut g, x, y, 6, "TOTAL", MUTED)
+    bold(mut g, x + 8, y, 6, reading(s.data.cpus[0].usage), PURPLE)
+    // Sensors at the frame's column, nearer the total in a narrower panel, else below it.
+    let sensors_x = x + 23
+    let sensors_y = y
+    if width_of(cpu_line(s.hw, left - 23, "  ·  ")) > left - 23 {
+        sensors_x = x + 16
+        if width_of(cpu_line(s.hw, left - 16, "  ·  ")) > left - 16 { sensors_x = x; sensors_y = y + 1 }
+    }
+    let room = x + left - sensors_x
+    text(mut g, sensors_x, sensors_y, room, cpu_line(s.hw, room, "  ·  "), INK)
+
+    let axis = box.y + box.h - 3
+    cpu_plot(mut g, s, true, x, box.y + 3, left, axis - box.y - 2)
+
+    let rx = x + inner / 2
+    let rw = box.x + box.w - 4 - rx
+    let divider = box.y + box.h - 4
+    let shown = core_grid(mut g, s.data.cpus, rx, box.y + 3, rw, divider - box.y - 3, true)
+    let fits = core_header(mut g, s, rx, y, rw, shown, "  ")
+    for i in 0..rw + 1 { text(mut g, rx - 1 + i, divider, 1, "─", RULE) }
+    gpu_strip(mut g, s.hw.gpu, rx, divider + 1, rw, true)
+    fits
+}
+
+priv fn cpu_narrow(mut g: terminal.Grid, s: State, box: Area) -> bool {
+    let x = box.x + 2
+    let inner = box.w - 4
+    let bottom = box.y + box.h - 2
+    let left = inner / 2 - 1
+    let rx = x + left + 3
+    let rw = box.x + box.w - 2 - rx
+
+    text(mut g, x, box.y + 1, 6, "TOTAL", MUTED)
+    bold(mut g, x + 7, box.y + 1, 6, reading(s.data.cpus[0].usage), PURPLE)
+    // Sensors share the total's row if the whole line fits beside it.
+    let beside = width_of(cpu_line(s.hw, left)) <= delta(left, 16)
+    let sensors_y = if beside { box.y + 1 } else { box.y + 2 }
+    let sensors_x = if beside { x + 16 } else { x }
+    let sensors_w = if beside { left - 16 } else { left }
+    text(mut g, sensors_x, sensors_y, sensors_w, cpu_line(s.hw, sensors_w), INK)
+    cpu_plot(mut g, s, false, x, sensors_y + 1, left, bottom - sensors_y)
+
+    let shown = core_grid(mut g, s.data.cpus, rx, box.y + 2, rw, box.h - 4, false)
+    let fits = core_header(mut g, s, rx, box.y + 1, rw, shown, " ")
+    gpu_strip(mut g, s.hw.gpu, rx, bottom, rw, false)
+    fits
+}
+
+// Returns whether the load averages found room here; the footer carries them otherwise.
+priv fn cpu_panel(mut g: terminal.Grid, s: State, at: Layout) -> bool {
+    let box = at.cpu
+    let device = if !at.full && s.hw.gpu is .Some(gpu) { " · ${gpu.name}" } else { "" }
+    panel(mut g, box.x, box.y, box.w, box.h, "1 cpu${condition(s, s.data.cpu_stale)}$device", PURPLE, s.focus is .Cpu)
+    if at.full { cpu_wide(mut g, s, box) } else { cpu_narrow(mut g, s, box) }
+}
+
+priv fn field(mut g: terminal.Grid, x: u64, y: u64, width: u64, label: str, value: str, color: u32) {
+    text(mut g, x, y, 7, label, MUTED)
+    text(mut g, x + 8, y, delta(width, 8), value, color)
+}
+
+priv fn swap_disabled(mem: Memory) -> bool {
+    if mem.swap_total is .Some(size) { size == 0 } else { false }
+}
+
+// "used/total" with units, in whole numbers when a decimal would not fit.
+priv fn pair(used: u64, total: u64, width: u64) -> str {
+    let exact = "${short(used)}/${short(total)}"
+    if width_of(exact) <= width { return move exact }
+    "${compact(used)}/${compact(total)}"
+}
+
+priv fn swap_pair(mem: Memory, width: u64) -> str {
+    if swap_disabled(mem) { return "disabled" }
+    if mem.swap_used is .Some(used) {
+        if mem.swap_total is .Some(total) { return pair(used, total, width) }
+    }
+    let total: str = "--"
+    if mem.swap_total is .Some(n) { total = short(n) }
+    "--/$total"
+}
+
+priv fn root_pair(root: Option<Capacity>, width: u64) -> str {
+    let .Some(found) = root else { return "N/A" }
+    pair(found.used, found.total, width)
+}
+
+// Rates of the root device on one line, or why there are none.
 priv fn root_traffic(io: RootIo, width: u64) -> str {
-    if io.device == "" { return "I/O N/A · ${io.reason}" }
     let name = terminal.sanitize_visible(io.device)
+    if io.device == "" { return "I/O N/A · ${io.reason}" }
     if io.reason != "" { return "I/O N/A · $name" }
     let rates = "R ${speed(io.read_rate)} W ${speed(io.write_rate)}"
     let named = "$rates · $name"
-    if std.text.str_width(named) <= width { move named } else { move rates }
+    if width_of(named) <= width { move named } else { move rates }
 }
 
-// The root filesystem in up to `rows` rows. Sizes come first, then device traffic, the
-// meter and what is left; capacity and traffic fail independently.
-priv fn root_rows(mut g: terminal.Grid, s: State, x: u64, y: u64, width: u64, rows: u64) {
-    let traffic = root_traffic(s.hw.io, width)
-    let below = if rows > 2 { y + 2 } else { y + 1 }
-    if rows > 1 { text(mut g, x, below, width, traffic, CYAN) }
-    let .Some(root) = s.hw.root else { text(mut g, x, y, width, "ROOT N/A", MUTED); return }
-    text(mut g, x, y, width, "ROOT ${human(root.used)} / ${human(root.total)}", INK)
-    if rows > 2 { meter(mut g, x, y + 1, width, ratio(root.used, root.total), GOLD) }
-    if rows > 3 { text(mut g, x, y + 3, width, "available  ${human(root.available)}", MUTED) }
+// `used/total` opened up around its slash where there is room for that.
+priv fn airy(value: str, width: u64) -> str {
+    if value == "N/A" { return value.clone() }
+    let wide = value.replace("/", " / ")
+    if width_of(wide) <= width { move wide } else { value.clone() }
 }
 
-priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
-    let title: str = "3 network"
-    if s.shown is .Some(id) { title = "3 network · ${terminal.sanitize_visible(id.name)}" }
-    panel(mut g, x, y, w, h, title, GREEN, s.focus is .Net)
-    if !s.data.net_ok { text(mut g, x + 2, y + 2, w - 4, "network data unavailable", MUTED); return }
-    let .Some(id) = s.shown else { text(mut g, x + 2, y + 2, w - 4, "No active interface", MUTED); return }
+// Memory on the left and the root filesystem, swap and root traffic on the right, in two columns
+// of one width that share their rows. A reading keeps its meter right under it, and spare height
+// goes into the blank rows between the groups. Capacity and traffic fail independently.
+priv fn memory_full(mut g: terminal.Grid, s: State, box: Area) {
+    let mem = s.data.mem
+    let x = box.x + 2
+    let inner = box.w - 4
+    let between: u64 = if inner >= 50 { 5 } else { 3 }
+    let half = (inner - between) / 2
+    let right_x = x + half + between
+    // Seven rows hold the readings. Height beyond that goes into a blank row above `Avail`, one
+    // above `Free` and one under the headings, then into margins above and below.
+    let room = delta(box.h - 2, 7)
+    let head: u64 = if room >= 4 { 1 } else { 0 }
+    let foot: u64 = if room >= 5 { 1 } else { 0 }
+    let gaps = room - head - foot
+    let title = box.y + 1 + head
+    let used = title + 1 + gaps / 3
+    let bar = used + 1
+    let avail = bar + 1 + (gaps + 2) / 3
+    let cache = avail + 1
+    let free = cache + 1 + (gaps + 1) / 3
+    let last = free + 1
+    for row in title..last + 1 { text(mut g, x + half + between / 2, row, 1, "│", RULE) }
+
+    // Values end in one column, so their units line up.
+    text(mut g, x, title, 7, "Total", MUTED)
+    bold(mut g, x + 8, title, half - 8, pad(human(mem.total), 9), INK)
+    text(mut g, x, used, 7, "Used", MUTED)
+    bold(mut g, x + 8, used, half - 8, pad(amount(mem.used), 9), GREEN)
+    meter(mut g, x, bar, half, ratio(mem.used ?? 0, mem.total), GREEN)
+    field(mut g, x, avail, half, "Avail", pad(amount(mem.available), 9), INK)
+    field(mut g, x, cache, half, "Cache", pad(amount(mem.cache), 9), MUTED)
+    field(mut g, x, free, half, "Free", pad(amount(mem.free), 9), MUTED)
+
+    let io = s.hw.io
+    let device = if io.device == "" { "" } else { " · ${terminal.sanitize_visible(io.device)}" }
+    bold(mut g, right_x, title, half, "disks$device", GREEN)
+    let at: u64 = if half >= 24 { 9 } else { 7 }
+    text(mut g, right_x, used, 6, "/ root", MUTED)
+    text(mut g, right_x + at, used, half - at, airy(root_pair(s.hw.root, half - at), half - at), INK)
+    if s.hw.root is .Some(root) {
+        meter(mut g, right_x, bar, half, ratio(root.used, root.total), GREEN)
+    }
+    text(mut g, right_x, avail, 6, "swap", MUTED)
+    text(mut g, right_x + at, avail, half - at, airy(swap_pair(mem, half - at), half - at), INK)
+    if !swap_disabled(mem) {
+        meter(mut g, right_x, cache, half, ratio(mem.swap_used ?? 0, mem.swap_total ?? 0), PURPLE)
+    }
+    if io.device == "" || io.reason != "" {
+        text(mut g, right_x, free, half, "I/O N/A", MUTED)
+        text(mut g, right_x, last, half, io.reason, MUTED)
+    } else {
+        text(mut g, right_x, free, 6, "read", MUTED)
+        text(mut g, right_x + at, free, half - at, speed(io.read_rate), MUTED)
+        text(mut g, right_x, last, 6, "write", MUTED)
+        text(mut g, right_x + at, last, half - at, speed(io.write_rate), MUTED)
+    }
+}
+
+priv fn memory_compact(mut g: terminal.Grid, s: State, box: Area) {
+    let mem = s.data.mem
+    let x = box.x + 2
+    let y = box.y + 1
+    let inner = box.w - 4
+    let rows = box.h - 2
+    text(mut g, x, y, inner, "RAM ${amount(mem.used)} / ${human(mem.total)}", INK)
+    meter(mut g, x, y + 1, inner, ratio(mem.used ?? 0, mem.total), GREEN)
+    let lines: Vec<str> = []
+    lines.push("swap ${swap_pair(mem, inner - 5)}")
+    lines.push("root ${root_pair(s.hw.root, inner - 5)}")
+    lines.push(root_traffic(s.hw.io, inner))
+    lines.push("avail ${amount(mem.available)}")
+    lines.push("cache ${amount(mem.cache)}  free ${amount(mem.free)}")
+    for i in 0..std.num.min(lines.len(), delta(rows, 2)) { text(mut g, x, y + 2 + i, inner, lines[i], MUTED) }
+}
+
+priv fn memory_panel(mut g: terminal.Grid, s: State, at: Layout) {
+    let box = at.mem
+    panel(mut g, box.x, box.y, box.w, box.h, "2 mem${condition(s, s.data.mem_stale)}", GREEN, s.focus is .Mem)
+    if at.full { memory_full(mut g, s, box) } else { memory_compact(mut g, s, box) }
+}
+
+// Width of the network readouts in the compact and full profiles; the RX plot has what is left
+// of the panel.
+priv const NET_VALUES: u64 = 16
+priv const NET_WIDE: u64 = 20
+
+priv fn network_panel(mut g: terminal.Grid, s: State, at: Layout) {
+    let box = at.net
+    let title = "3 net${condition(s, false)}"
+    if s.shown is .Some(id) { title.push(" · ${terminal.sanitize_visible(id.name)}") }
+    panel(mut g, box.x, box.y, box.w, box.h, title, RED, s.focus is .Net)
+    let x = box.x + 2
+    let y = box.y + 1
+    let inner = box.w - 4
+    let rows = box.h - 2
+    if !s.data.net_ok { text(mut g, x, y, inner, "network data N/A", MUTED); return }
+    let .Some(id) = s.shown else { text(mut g, x, y, inner, "No active interface", MUTED); return }
     let .Some(index) = find_nic(s.data.nics, id) else {
-        text(mut g, x + 2, y + 2, w - 4, "${terminal.sanitize_visible(id.name)} unavailable", GOLD)
+        text(mut g, x, y, inner, "${terminal.sanitize_visible(id.name)} unavailable", GOLD)
         return
     }
     let nic = s.data.nics[index]
-    text(mut g, x + 2, y + 1, w - 4, "↓  ${speed(s.data.rx_rate)}", GREEN)
-    text(mut g, x + 2, y + 2, w - 4, "↑  ${speed(s.data.tx_rate)}", CYAN)
-    text(mut g, x + 2, y + 3, w - 4, "RX total  ${human(nic.rx)}", MUTED)
-    if h > 5 { text(mut g, x + 2, y + 4, w - 4, "TX total  ${human(nic.tx)}", MUTED) }
-    let link = link_state(nic.up)
+    let down = "↓ ${speed(s.data.rx_rate)}"
+    let up = "↑ ${speed(s.data.tx_rate)}"
+    let rx_total = "${human(nic.rx)} total"
+    let tx_total = "${human(nic.tx)} total"
+    if at.full {
+        // A tall panel leaves a row above the plot and spaces the readouts as the frame does.
+        let spaced = rows >= 9
+        let top = if spaced { y + 1 } else { y }
+        let vx = box.x + box.w - NET_WIDE - 2
+        rx_plot(mut g, s, true, x, top, vx - 3 - x, if spaced { 8 } else { rows })
+        if rows >= 6 {
+            text(mut g, vx, top, NET_WIDE, "↓ download", MUTED)
+            bold(mut g, vx, top + 1, NET_WIDE, speed(s.data.rx_rate), RED)
+            text(mut g, vx, top + 2, NET_WIDE, rx_total, MUTED)
+            text(mut g, vx, top + 4, NET_WIDE, up, TEAL)
+            text(mut g, vx, top + 5, NET_WIDE, tx_total, MUTED)
+        } else {
+            bold(mut g, vx, y, NET_WIDE, down, RED)
+            text(mut g, vx, y + 1, NET_WIDE, rx_total, MUTED)
+            text(mut g, vx, y + 2, NET_WIDE, up, TEAL)
+            text(mut g, vx, y + 3, NET_WIDE, tx_total, MUTED)
+        }
+    } else {
+        rx_plot(mut g, s, false, x, y, delta(inner, NET_VALUES + 1), rows)
+        let vx = x + delta(inner, NET_VALUES)
+        bold(mut g, vx, y, NET_VALUES, down, RED)
+        bold(mut g, vx, y + 1, NET_VALUES, up, TEAL)
+    }
     let choice = if s.pinned.is_some() { "manual" } else { "auto" }
-    if h > 7 { text(mut g, x + 2, y + 6, w - 4, "$choice · link $link", MUTED) }
+    right(mut g, x, box.y + box.h - 1, inner, " $choice · link ${link_state(nic.up)} ", MUTED)
 }
 
-priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
-    let sorts = ["cpu", "memory", "name"]
+// The full profile's control line, at the frame's columns and in its words.
+priv fn wide_controls(mut g: terminal.Grid, s: State, box: Area, matches: u64) {
+    let x = box.x + 2
+    let y = box.y + 2
+    let query = active_query(s)
+    let total = s.data.procs.len()
+    let noun = if total == 1 { "task" } else { "tasks" }
+    let count = if query == "" { "$total $noun" } else { "$matches/$total $noun" }
+    let count_x = box.x + box.w - 5 - width_of(count)
+    text(mut g, count_x, y, width_of(count), count, MUTED)
+
+    let room = delta(count_x, x + 2)
+    let filter = if s.mode is .Filter {
+        "/ filter: ${tail(query, delta(room, 11))}▏"
+    } else if query != "" {
+        "/ filter: ${tail(query, delta(room, 10))}"
+    } else {
+        "/ filter: all"
+    }
+    text(mut g, x, y, room, filter, if s.mode is .Filter || query != "" { GOLD } else { MUTED })
+
+    // At the frame's column where it fits, else after the filter; `tree` is dropped last.
+    let sorts = ["cpu ↓", "memory ↓", "name ↑"]
+    let after = x + width_of(filter) + 3
+    let preferred = std.num.max(box.x + 30, after)
+    for order in ["sort: ${sorts[s.sort]}    tree: off", "sort: ${sorts[s.sort]}  tree: off", "sort: ${sorts[s.sort]}"] {
+        for from in [preferred, after] {
+            if from + width_of(order) + 2 <= count_x {
+                text(mut g, from, y, width_of(order), order, MUTED)
+                return
+            }
+        }
+    }
+}
+
+// The filter, sort and tree state on the left and the process count on the right.
+priv fn process_controls(mut g: terminal.Grid, s: State, x: u64, y: u64, width: u64, matches: u64) {
+    let query = active_query(s)
+    let total = s.data.procs.len()
+    let noun = if total == 1 { "process" } else { "processes" }
+    let count = if query == "" { "$total $noun" } else { "$matches/$total $noun" }
+    let room = delta(width, width_of(count) + 2)
+    let filter = if s.mode is .Filter {
+        "filter /${tail(query, delta(room, 9))}▏"
+    } else if query != "" {
+        "filter /${tail(query, delta(room, 8))}"
+    } else {
+        "filter: all"
+    }
+    let sorts = ["cpu ↓", "memory ↓", "name ↑"]
+    // A narrow panel drops the word `sort` before it drops the tree state.
+    let long = "sort: ${sorts[s.sort]}"
+    let order = if width_of("$filter  $long  flat") <= room { move long } else { sorts[s.sort].clone() }
+    let shown = rail([filter.clone(), order, "flat"], room)
+    text(mut g, x, y, room, shown, if s.mode is .Filter || query != "" { GOLD } else { MUTED })
+    right(mut g, x, y, width, count, MUTED)
+}
+
+priv fn process_panel(mut g: terminal.Grid, s: State, at: Layout) {
+    let box = at.proc
+    let x = box.x
+    let w = box.w
+    panel(mut g, x, box.y, w, box.h, "4 proc${condition(s, s.data.procs_stale)}", TEAL, s.focus is .Proc)
     let query = active_query(s)
     let list = matching(s.data.procs, query)
-    let count_text = if query == "" { "${list.len()}" } else { "${list.len()}/${s.data.procs.len()}" }
-    // `flat` states that there is no tree; it sits last so a narrow panel cuts it first.
-    panel(mut g, x, y, w, h, "4 processes · $count_text · ${sorts[s.sort]} ↓${stale(s.data.procs_stale)} · flat", GOLD, s.focus is .Proc)
-    let user_width: u64 = if w >= 56 { 10 } else { 0 }
-    let command_width = w - 35 - user_width
-    text(mut g, x + 2, y + 1, w - 4, "    PID  COMMAND", MUTED)
-    if user_width > 0 { text(mut g, x + 11 + command_width, y + 1, user_width - 1, " USER", MUTED) }
-    text(mut g, x + w - 23, y + 1, 21, " S    CPU%        MEM", MUTED)
-    let count = process_capacity(g.rows)
     let total = list.len()
+    if at.full { wide_controls(mut g, s, box, total) } else { process_controls(mut g, s, x + 2, box.y + 1, w - 4, total) }
+
+    // Numbers keep their width; the name and then the user give way. A wide panel has the
+    // frame's spacing between the columns.
+    let roomy = at.full && w >= 76
+    let mem_x = x + w - 8
+    let cpu_x = mem_x - if roomy { 13 } else { 8 }
+    let state_x = cpu_x - if roomy { 8 } else { 2 }
+    let users = at.full && w >= 56
+    let user_x = state_x - if roomy { 14 } else { 11 }
+    let user_w: u64 = if users { state_x - 1 - user_x } else { 0 }
+    let pid_w: u64 = if at.full { 9 } else { 7 }
+    let name_x = x + pid_w + 4
+    let name_w = if users { user_x } else { state_x } - 1 - name_x
+
+    let head = box.y + if at.full { 4 } else { 2 }
+    let heading = heavy(MUTED, HEADING)
+    terminal.clear_rect(mut g, terminal.rect(x + 1, head, w - 2, 1), heading)
+    put(mut g, x + 2, head, pid_w, pad("PID", pid_w), heading)
+    put(mut g, name_x, head, name_w, if s.sort == 2 { "Program ↑" } else { "Program" }, heading)
+    if user_w > 0 { put(mut g, user_x, head, user_w, "User", heading) }
+    put(mut g, state_x, head, 1, "S", heading)
+    put(mut g, cpu_x, head, 7, pad(if s.sort == 0 { "CPU% ↓" } else { "CPU%" }, 7), heading)
+    put(mut g, mem_x, head, 6, pad(if s.sort == 1 { "MemB ↓" } else { "MemB" }, 6), heading)
+
     if total == 0 {
-        if query != "" { text(mut g, x + 2, y + 2, w - 4, "No matching processes", MUTED) }
+        if query != "" { text(mut g, x + 2, head + 1, w - 4, "No matching processes", MUTED) }
         return
     }
+    let count = process_rows(at)
     let rank = std.num.min(s.rank, total - 1)
     let start = viewport(s.offset, rank, total, count)
     let end = std.num.min(total, start + count)
     for i in start..end {
         let p = s.data.procs[list[i]]
-        let row = y + 2 + i - start
+        let row = head + 1 + i - start
         let chosen = i == rank
         let ground = if chosen { SELECTED } else { BG }
+        let plain = if chosen { heavy(INK, ground) } else { ink(INK, ground) }
+        let name = if chosen { heavy(GREEN, ground) } else { ink(GREEN, ground) }
         if chosen {
-            terminal.clear_rect(mut g, terminal.rect(x + 1, row, w - 2, 1), ink(INK, ground))
-            put(mut g, x + 1, row, 1, "›", ink(GREEN, ground))
+            terminal.clear_rect(mut g, terminal.rect(x + 1, row, w - 2, 1), plain)
+            put(mut g, x + 1, row, 1, "›", name)
         }
-        put(mut g, x + 2, row, 8, pad("${p.pid}", 7), ink(if chosen { INK } else { MUTED }, ground))
-        put(mut g, x + 11, row, command_width, p.name, ink(if chosen { GREEN } else { INK }, ground))
-        if user_width > 0 {
-            let user = if p.user == "" { "--" } else { p.user.clone() }
-            put(mut g, x + 12 + command_width, row, user_width - 2, user, ink(if chosen { INK } else { MUTED }, ground))
-        }
-        put(mut g, x + w - 23, row, 21, " ${p.state} ${pad(reading(p.cpu), 7)} ${pad(human(p.rss), 9)}", ink(INK, ground))
+        put(mut g, x + 2, row, pid_w, pad("${p.pid}", pid_w), plain)
+        put(mut g, name_x, row, name_w, p.name, name)
+        if user_w > 0 { put(mut g, user_x, row, user_w, if p.user == "" { "--" } else { p.user.clone() }, plain) }
+        put(mut g, state_x, row, 1, p.state, plain)
+        let cpu: str = "--"
+        if p.cpu is .Some(tenths) { cpu = "${tenths / 10}.${tenths % 10}" }
+        put(mut g, cpu_x, row, 7, pad(cpu, 7), name)
+        put(mut g, mem_x, row, 6, pad(compact(p.rss), 6), plain)
     }
-    // Which row is selected and which are on screen, set into the bottom border.
-    let range = " ${rank + 1} of $total · rows ${start + 1}-$end "
-    let width = std.text.str_width(range)
-    if width + 4 <= w { text(mut g, x + w - 2 - width, y + h - 1, width, range, GOLD) }
+    // Which row is selected and which are on screen: inside the full panel with the keys that
+    // act on the selection, else set into the bottom border.
+    let range = "${rank + 1} of $total · rows ${start + 1}-$end"
+    if at.full {
+        let y = box.y + box.h - 2
+        text(mut g, x + 2, y, w - 4, range, MUTED)
+        let keys = "↑↓ select   ⏎ inspect"
+        if s.focus is .Proc && width_of(range) + width_of(keys) + 3 <= w - 7 { right(mut g, x + 2, y, w - 7, keys, TEAL) }
+    } else {
+        right(mut g, x + 2, box.y + box.h - 1, w - 4, " $range ", TEAL)
+    }
 }
 
 // The end of `value` that fits in `width` cells, so the cursor after it stays in view.
@@ -358,7 +846,7 @@ priv fn picker(mut g: terminal.Grid, s: State) {
     let x = (g.cols - w) / 2
     let y = (g.rows - h) / 2
     terminal.clear_rect(mut g, terminal.rect(x, y, w, h), pen(INK))
-    panel(mut g, x, y, w, h, "interface · ● current", GREEN)
+    panel(mut g, x, y, w, h, "interface · ● current", RED)
     for i in 0..visible {
         let row = start + i
         if row == 0 {
@@ -463,6 +951,8 @@ pub fn help_lines(s: State) -> Vec<str> {
         "Filter: Enter apply, Esc cancel, Ctrl-U clear.", "Sizes and rates are binary: 1 KiB = 1024 B.",
         "CPU is sampled from deltas; process 100% is one core.", "Network shows one interface, never a sum.",
         "Auto follows the default route; i pins one.", "~ marks a requested clock. SoC power includes the CPU.",
+        "Table memory and pairs like 2.3G/8.0G are binary units.",
+        "Under 120×36: fewer cores; no User column or totals.",
         "Read-only Linux /proc monitor. No process control."
     ]
     wrap(mut lines, cpu_sources(s.hw), HELP_WIDTH - 4)
@@ -499,10 +989,10 @@ priv fn popup(mut g: terminal.Grid, s: State, w: u64, lines: Vec<str>, title: st
 }
 
 // The hints that fit in `width` cells, in order of importance.
-priv fn rail(hints: Vec<str>, width: u64) -> str {
+priv fn rail(hints: Vec<str>, width: u64, gap: str = "  ") -> str {
     let out: str = ""
     for hint in hints {
-        let next = if out == "" { hint.clone() } else { "$out  $hint" }
+        let next = if out == "" { hint.clone() } else { "$out$gap$hint" }
         if std.text.str_width(next) > width { break }
         out = move next
     }
@@ -524,55 +1014,185 @@ priv fn footer(s: State, width: u64) -> str {
     rail(hints, width)
 }
 
-pub fn process_capacity(rows: u64) -> u64 {
-    delta(rows, std.num.clamp(rows / 3, 8, 14) + 9)
+// The full profile's hints, worded and ordered as in the reference frame.
+priv fn wide_footer(s: State, width: u64) -> str {
+    if !(s.mode is .Normal) { return footer(s, width) }
+    let hints: Vec<str> = ["q quit"]
+    if s.query != "" { hints.push("Esc clears filter") }
+    let rest: Vec<str> = match s.focus {
+        .Proc => ["space pause", "/ filter", "↑↓ select", "enter inspect", "c cpu", "m memory", "? help"],
+        .Net => ["space pause", "/ filter", "i interface", "1-4 focus", "? help"],
+        _ => ["space pause", "/ filter", "1-4 focus", "c cpu", "m memory", "i interface", "? help"]
+    }
+    for hint in rest { hints.push(hint.clone()) }
+    rail(hints, width, "   ")
 }
 
-// Process rows on screen; none behind the resize prompt.
-pub fn table_rows(cols: u64, rows: u64) -> u64 {
-    if cols < 80 || rows < 24 { 0 } else { process_capacity(rows) }
+// The ANSI colour for each role. Left to quantize, the dark ground comes out blue.
+priv fn basic_color(color: terminal.Color) -> terminal.Color {
+    let roles: [(u32, u8); 14] = [
+        (BG, 0), (HEADING, 0), (INK, 15), (MUTED, 7), (RULE, 8), (TRACK, 8), (SELECTED, 4), (GRID, 8), (DIVIDER, 8),
+        (PURPLE, 13), (GREEN, 10), (RED, 9), (TEAL, 14), (GOLD, 11)
+    ]
+    let packed = terminal.pack_color(color)
+    for role in roles {
+        if terminal.pack_color(terminal.hex_color(role.0)) == packed { return terminal.ansi(role.1) }
+    }
+    color
+}
+
+priv fn limit_colors(mut g: terminal.Grid) {
+    for row in 0..g.rows {
+        for col in 0..g.cols {
+            let cell = terminal.cell_text(g, col, row)
+            if cell == "" { continue }
+            let style = terminal.cell_style(g, col, row)
+            let mapped = terminal.style_full(basic_color(style.fg), basic_color(style.bg), style.attr)
+            put(mut g, col, row, 2, cell, mapped)
+        }
+    }
+}
+
+// Fits a finished frame to what the terminal can show.
+priv fn adapt(mut g: terminal.Grid, s: State) {
+    if s.mono || g.glyphs is .Ascii { thin_tracks(mut g) }
+    asciify(mut g)
+    if s.basic { limit_colors(mut g) }
+}
+
+// Without colours, or in ASCII, a meter's track takes its own glyph.
+priv fn thin_tracks(mut g: terminal.Grid) {
+    let track = terminal.pack_color(terminal.hex_color(TRACK))
+    let plain = g.glyphs is .Ascii
+    for row in 0..g.rows {
+        for col in 0..g.cols {
+            let bar = terminal.cell_text(g, col, row)
+            if bar != "▄" && bar != "🬋" { continue }
+            let style = terminal.cell_style(g, col, row)
+            let empty = terminal.pack_color(style.fg) == track
+            let thin = if bar == "🬋" { "─" } else { "▁" }
+            let mark = if plain { if empty { "." } else { "=" } } else if empty { thin } else if thin == "─" { "🬋" } else { "▄" }
+            put(mut g, col, row, 1, mark, style)
+        }
+    }
+}
+
+// The ASCII form of a border or mark that `draw` uses; empty for anything else.
+priv fn plain_glyph(s: str) -> str {
+    if "╭╮╰╯".contains(s) { "+" }
+    else if s == "─" { "-" }
+    else if s == "│" { "|" }
+    // The focused panel stays distinct from the others.
+    else if "╔╗╚╝║".contains(s) { "#" }
+    else if s == "═" { "=" }
+    else if s == "·" { "." }
+    else if s == "›" { ">" }
+    else if s == "●" { "*" }
+    else if s == "↑" { "^" }
+    else if s == "↓" { "v" }
+    else if s == "°" { " " }
+    else if s == "▏" { "_" }
+    else if s == "…" { "~" }
+    else if s == "⏎" { "<" }
+    else if s == "×" { "x" }
+    else { "" }
+}
+
+// The engine gives graph blocks ASCII forms but not borders or marks, so a finished frame has
+// them swapped. The same characters inside a label are swapped with them.
+priv fn asciify(mut g: terminal.Grid) {
+    if !(g.glyphs is .Ascii) { return }
+    for row in 0..g.rows {
+        for col in 0..g.cols {
+            let cell = terminal.cell_text(g, col, row)
+            // ASCII is one byte, and a wide cell's second half is empty.
+            if cell.len() < 2 { continue }
+            let plain = plain_glyph(cell)
+            if plain != "" { put(mut g, col, row, 1, plain, terminal.cell_style(g, col, row)) }
+        }
+    }
+}
+
+// Brand, numbered focus targets, the machine and, right-aligned so a long hostname cannot push
+// it off screen, the clock and sample interval.
+priv fn header(mut g: terminal.Grid, s: State, full: bool) {
+    let y: u64 = if full { 1 } else { 0 }
+    // The frame's columns need its width; narrower screens keep the room for the CPU model.
+    let framed = full && g.cols >= 144
+    bold(mut g, 2, y, 12, "btop / blood", PURPLE)
+    let tabs = ["1 cpu", "2 mem", "3 net", "4 proc"]
+    let colors = [PURPLE, GREEN, RED, TEAL]
+    let focused: u64 = match s.focus { .Cpu => 0, .Mem => 1, .Net => 2, .Proc => 3 }
+    let x: u64 = if framed { 21 } else { 17 }
+    let spacing: u64 = if framed { 3 } else { 2 }
+    for i in 0..4 {
+        if i == focused { bold(mut g, x, y, 6, tabs[i], colors[i]) } else { text(mut g, x, y, 6, tabs[i], MUTED) }
+        x += tabs[i].len() + spacing
+    }
+    let clock = "${s.clock}  [1s]"
+    // The frame leaves the clock short of the right edge in the full profile.
+    let end = if framed { g.cols - 25 + width_of(clock) } else { g.cols - 2 }
+    right(mut g, x, y, delta(end, x), clock, INK)
+    let room = delta(end, x + width_of(clock) + 4)
+    let separator = if framed { "  ·  " } else { " · " }
+    let parts: Vec<str> = [s.host.clone(), "${separator.trim_start()}${s.model}"]
+    if s.data.uptime is .Some(seconds) { parts.push("${separator.trim_start()}up ${seconds / 3600}h ${seconds % 3600 / 60}m") }
+    let machine = rail(parts, room, if framed { "  " } else { " " })
+    let size = width_of(machine)
+    if machine == "" {
+        text(mut g, x + 2, y, room, s.host, MUTED)
+    } else {
+        // At the frame's column, or centred, where that clears the tabs and clock.
+        let wanted = if framed { g.cols * 76 / 144 } else { delta(g.cols, size) / 2 }
+        text(mut g, std.num.clamp(wanted, x + 2, x + 2 + room - size), y, size, machine, MUTED)
+    }
 }
 
 pub fn draw(mut g: terminal.Grid, s: State) {
     terminal.clear(mut g)
     terminal.clear_rect(mut g, terminal.rect(0, 0, g.cols, g.rows), pen(INK))
-    if table_rows(g.cols, g.rows) == 0 {
-        text(mut g, 1, 1, delta(g.cols, 2), "btop / blood", CYAN)
+    let .Some(at) = layout(g.cols, g.rows) else {
+        text(mut g, 1, 1, delta(g.cols, 2), "btop / blood", PURPLE)
         // Every open mode consumes q.
         let quit = if s.mode is .Normal { "q" } else { "Ctrl-C" }
-        text(mut g, 1, 3, delta(g.cols, 2), "Resize to at least 80 × 24. Press $quit to quit.", INK)
+        text(mut g, 1, 3, delta(g.cols, 2), "Resize to at least 80 × 24.", INK)
+        text(mut g, 1, 4, delta(g.cols, 2), "Press $quit to quit.", INK)
+        text(mut g, 1, 5, delta(g.cols, 2), "? opens help once resized.", MUTED)
+        adapt(mut g, s)
         return
     }
-    text(mut g, 3, 0, 22, "▟ btop / blood", CYAN)
-    let up: str = "--"
-    if s.data.uptime is .Some(seconds) { up = "${seconds / 3600}h ${seconds % 3600 / 60}m" }
-    // Status and clock are right-aligned so a long hostname cannot push them off screen.
-    let right = "${status(s)}  ${s.clock}"
-    let start = delta(g.cols, std.text.str_width(right) + 3)
-    text(mut g, 25, 0, delta(start, 27), "${s.host}  ·  up $up", MUTED)
-    text(mut g, start, 0, delta(g.cols, start), right, if s.data.cpu_stale || s.data.mem_stale { GOLD } else { MUTED })
-    let cpu_h = std.num.clamp(g.rows / 3, 8, 14)
-    cpu_panel(mut g, s, cpu_h)
-    let y = 3 + cpu_h
-    let h = g.rows - y - 3
-    let left = std.num.max(29, g.cols / 3)
-    // Memory and the root filesystem take what the network panel does not need.
-    let mem_h = if h >= 18 { std.num.min(14, h - 8) } else if h >= 14 { h - 6 } else { h / 2 }
-    memory_panel(mut g, s, 1, y, left, mem_h)
-    network_panel(mut g, s, 1, y + mem_h, left, h - mem_h)
-    process_panel(mut g, s, left + 2, y, g.cols - left - 3, h)
-    text(mut g, 3, g.rows - 2, g.cols - 6, footer(s, g.cols - 6), MUTED)
-    text(mut g, 3, g.rows - 1, g.cols - 6, load_reading(s.data.load), MUTED)
-    let query = active_query(s)
-    if s.mode is .Filter {
-        text(mut g, 28, g.rows - 1, g.cols - 31, "filter /${tail(query, g.cols - 40)}▏", GOLD)
-    } else if query != "" {
-        text(mut g, 28, g.rows - 1, g.cols - 31, "filter /${tail(query, g.cols - 52)}  Esc clears", GOLD)
+    header(mut g, s, at.full)
+    let loaded = cpu_panel(mut g, s, at)
+    memory_panel(mut g, s, at)
+    network_panel(mut g, s, at)
+    process_panel(mut g, s, at)
+
+    let width = g.cols - 4
+    let degraded = s.paused || s.data.cpu_stale || s.data.mem_stale
+    let tone = if degraded { GOLD } else { GREEN }
+    if at.full {
+        // A rule, then the hints with the sampling state at the right.
+        for i in 0..width { text(mut g, 2 + i, g.rows - 2, 1, "─", DIVIDER) }
+        let state = if status(s) == "LIVE · 1s" { "● LIVE  1s" } else { "● ${status(s)}" }
+        let from = std.num.min(g.cols - 17, g.cols - 2 - width_of(state))
+        bold(mut g, from, g.rows - 1, width_of(state), state, tone)
+        text(mut g, 2, g.rows - 1, from - 4, wide_footer(s, from - 4), MUTED)
+    } else {
+        text(mut g, 2, g.rows - 2, width, footer(s, width), MUTED)
+        let state = "● ${status(s)}"
+        bold(mut g, 2, g.rows - 1, width, state, tone)
+        let extra: Vec<str> = []
+        if s.mode is .Normal && s.query != "" { extra.push("Esc clears filter") }
+        if !loaded { extra.push(load_reading(s.data.load)) }
+        let from = 2 + width_of(state) + 3
+        text(mut g, from, g.rows - 1, delta(g.cols - 2, from), rail(extra, delta(g.cols - 2, from)), MUTED)
     }
+
     if s.mode is .Picker { picker(mut g, s) }
     if s.mode is .Inspect {
         let w = inspector_width(g.cols)
-        popup(mut g, s, w, inspector_lines(s, w - 4), if s.paused { "process · paused, values frozen" } else { "process" }, GOLD)
+        popup(mut g, s, w, inspector_lines(s, w - 4), if s.paused { "process · paused, values frozen" } else { "process" }, TEAL)
     }
-    if s.mode is .Help { popup(mut g, s, HELP_WIDTH, help_lines(s), "keys & metrics", CYAN) }
+    if s.mode is .Help { popup(mut g, s, HELP_WIDTH, help_lines(s), "keys & metrics", PURPLE) }
+    adapt(mut g, s)
 }

@@ -1,6 +1,7 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–15 and Checkpoints A–E done and merged; Task 16 is next (last updated 2026-12-26).
+Status: Tasks 1–15 and Checkpoints A–E done and merged; Tasks 16–18E done on
+`feat/classic-plus-checkpoint-f`, Checkpoint F awaiting review (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -395,14 +396,14 @@ help scrolls, so the sensor source lines are below the first screen. Merged into
 Classic+ composition using one shared integer-cell geometry calculation.
 
 **Acceptance criteria:**
-- [ ] At 144×44, palette roles, CPU/GPU top, memory/disks middle-left, network bottom-left, right process workspace, header and footer match the specified allocation.
-- [ ] Full/compact thresholds and omission priorities meet UI-02; 80×24 retains four process rows, required values and quit/help, while below-minimum shows only the safe resize view.
-- [ ] Drawing and keyboard viewport/popup code use the same rectangles/columns/capacity; numeric digits/units and selected identity survive resizing and long labels.
+- [x] At 144×44, palette roles, CPU/GPU top, memory/disks middle-left, network bottom-left, right process workspace, header and footer match the specified allocation.
+- [x] Full/compact thresholds and omission priorities meet UI-02; 80×24 retains four process rows, required values and quit/help, while below-minimum shows only the safe resize view.
+- [x] Drawing and keyboard viewport/popup code use the same rectangles/columns/capacity; numeric digits/units and selected identity survive resizing and long labels.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` asserts geometry/borders/numeric suffixes at 144×44, 120×36, 120×40, 100×30, 80×24 and 160×50 plus threshold edges.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] Compare `make run` against the local Classic+ PNG and capture full/compact evidence; runtime values remain real.
+- [x] `.blood/bin/blood test monitor_tests.blood` asserts geometry/borders/numeric suffixes at 144×44, 120×36, 120×40, 100×30, 80×24 and 160×50 plus threshold edges.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] Compare `make run` against the local Classic+ PNG and capture full/compact evidence; runtime values remain real.
 
 **Dependencies:** Tasks 8, 10, 15.
 **Files likely touched:** `draw.blood`, `main.blood`, `monitor_tests.blood`.
@@ -414,14 +415,14 @@ Classic+ composition using one shared integer-cell geometry calculation.
 already verified timestamped series and shared bucketing semantics.
 
 **Acceptance criteria:**
-- [ ] CPU retains 0–100%; RX uses the specified power-of-two ceiling with 1 KiB/s minimum, clear RX attribution and valid scale/time labels.
-- [ ] Cell/braille traces and quiet fill preserve visible peaks/gaps at varied widths, with no interpolation through failure/pause/startup intervals.
-- [ ] Warmup/N/A/STALE/PAUSED and true zero remain distinct in panels and overall status; upload stays a numeric readout rather than an unlabelled second trace.
+- [x] CPU retains 0–100%; RX uses the specified power-of-two ceiling with 1 KiB/s minimum, clear RX attribution and valid scale/time labels.
+- [x] Cell/braille traces and quiet fill preserve visible peaks/gaps at varied widths, with no interpolation through failure/pause/startup intervals.
+- [x] Warmup/N/A/STALE/PAUSED and true zero remain distinct in panels and overall status; upload stays a numeric readout rather than an unlabelled second trace.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` tests all-zero and high RX, irregular samples, a known spike/gap, edge columns and pause/resume rendering.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] Review full/compact `make run` traces and confirm `--once` remains readable without ANSI or synthetic historical data.
+- [x] `.blood/bin/blood test monitor_tests.blood` tests all-zero and high RX, irregular samples, a known spike/gap, edge columns and pause/resume rendering.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] Review full/compact `make run` traces and confirm `--once` remains readable without ANSI or synthetic historical data.
 
 **Dependencies:** Tasks 3, 5, 16.
 **Files likely touched:** `metrics.blood`, `draw.blood`, `monitor_tests.blood`.
@@ -433,24 +434,152 @@ already verified timestamped series and shared bucketing semantics.
 glyph and text-width capabilities and disruptive resizes.
 
 **Acceptance criteria:**
-- [ ] Truecolor/256/16/mono and ASCII fallback fixtures retain readable panels, meters and selection without installing fonts or relying on color alone.
-- [ ] UTF-8, wide/combining and escaped labels fit by display cells; final numeric/unit suffixes and border cells are preserved.
-- [ ] An active query/popup/picker/help survives shrinking below minimum and returning; no hidden modal is accepted/cancelled or painted partially in the resize prompt.
+- [x] Truecolor/256/16/mono and ASCII fallback fixtures retain readable panels, meters and selection without installing fonts or relying on color alone.
+- [x] UTF-8, wide/combining and escaped labels fit by display cells; final numeric/unit suffixes and border cells are preserved.
+- [x] An active query/popup/picker/help survives shrinking below minimum and returning; no hidden modal is accepted/cancelled or painted partially in the resize prompt.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` covers UI-05's capabilities, hostile names, popup bounds and resize-state retention.
-- [ ] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed with a modal resize sequence.
-- [ ] Manually review the normal terminal and supported no-color/ASCII environments; record any engine-limited behavior rather than patching vendor code.
+- [x] `.blood/bin/blood test monitor_tests.blood` covers UI-05's capabilities, hostile names, popup bounds and resize-state retention.
+- [x] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed with a modal resize sequence.
+- [x] Manually review the normal terminal and supported no-color/ASCII environments; record any engine-limited behavior rather than patching vendor code.
 
 **Dependencies:** Tasks 15–17.
 **Files likely touched:** `draw.blood`, `main.blood`, `monitor_tests.blood`, `tests/pty_smoke.py`.
 **Estimated scope:** Medium, 4 files. **Spec:** UI-02, UI-05.
 
-## Checkpoint F: Full Classic+ screen — after Tasks 16–18
+## Task 18A: Pen colours and weights
 
-- [ ] Full test/check/build gate passes; reference/full/compact/below-minimum screenshots and geometry assertions agree.
-- [ ] The complete process/network interaction path works after resize and in fallback fixtures, with no false readouts or lost selection.
+**Description:** Match the `.pen` frame `01 Classic+` (`E461CK`) colours and bold text.
+
+**Acceptance criteria:**
+- [x] Selected row, table heading, area fills and footer rule use the frame's colours, alpha blended over the ground.
+- [x] Panel titles and memory Total/Used are bold; 16-colour and ASCII fallbacks still hold.
+
+**Verification:**
+- [x] `make test`, `make check` and `git diff --check` pass.
+
+**Dependencies:** 18.
+**Files likely touched:** `draw.blood`.
+**Spec:** UI-01, UI-02.
+
+## Task 18B: Pen frame: rows, header, footer
+
+**Description:** Move the full profile to the frame's cell rows.
+
+**Acceptance criteria:**
+- [x] At 144×44: header row 1; CPU rows 3–16; memory rows 17–29; network rows 30–40; processes rows 17–40.
+- [x] Header tabs at column 21, machine at 76, clock at 119; footer is a rule and one row with status at the right.
+- [x] The compact profile's geometry is unchanged.
+
+**Verification:**
+- [x] `make test`, `make check` and `git diff --check` pass.
+
+**Dependencies:** 18A.
+**Files likely touched:** `draw.blood`, `monitor_tests.blood`.
+**Spec:** UI-01, UI-02.
+
+## Task 18C: Pen CPU panel
+
+**Description:** Match the history plot, core grid and GPU strip.
+
+**Acceptance criteria:**
+- [x] History is 60×8 cells from row 6 with faint gridlines; core meters are 7 cells in four columns; GPU divider row 13, readings row 14.
+- [x] All 16 cores still show at 120×36.
+
+**Verification:**
+- [x] `make test`, `make check` and `git diff --check` pass.
+
+**Dependencies:** 18B.
+**Files likely touched:** `draw.blood`, `monitor_tests.blood`.
+**Spec:** UI-01, UI-02.
+
+## Task 18D: Pen memory and network panels
+
+**Description:** Match row spacing, columns and gridlines.
+
+**Acceptance criteria:**
+- [x] Memory values, divider and disk column sit at the frame's columns, spaced where the panel is tall enough; no root `avail` line.
+- [x] Network plot is 26×7 cells with gridlines and values at column 37; no numeric suffix is clipped at 120×36.
+
+**Verification:**
+- [x] `make test`, `make check` and `git diff --check` pass.
+
+**Dependencies:** 18B.
+**Files likely touched:** `draw.blood`, `monitor_tests.blood`, `hardware_tests.blood`.
+**Spec:** UI-01, UI-02.
+
+## Task 18E: Pen process panel
+
+**Description:** Match control line, columns and the range line.
+
+**Acceptance criteria:**
+- [x] Program/User/S/CPU columns start or end at the frame's columns; controls read `/ filter: all`, `sort: …`, `tree: off`, `N tasks`.
+- [x] Range, rank and key hints sit inside the panel above the bottom border.
+
+**Verification:**
+- [x] `make test`, `make check` and `git diff --check` pass.
+- [x] Capture 144×44 and fallback screens from a private tmux session and record remaining differences in `docs/classic-plus/validation.md`.
+
+**Dependencies:** 18C, 18D.
+**Files likely touched:** `draw.blood`, tests, `README.md`.
+**Spec:** UI-01, UI-02.
+
+## Task 18F: Pen stroke thickness
+
+Meters and traces still read unlike the frame in a real terminal: hairline meters
+and solid block graph edges.
+
+**Acceptance criteria:**
+- [x] Meter bars are solid and centred in their row where the terminal draws sextants; elsewhere a lower half block.
+- [x] CPU and RX traces are a thin, joined, stepped line over a faint fill; gaps stay empty and a zero stays on the baseline.
+- [x] ASCII, no colour and 16 colours keep the line and the meter level readable.
+
+**Verification:**
+- [x] `make test`, `make check` and `git diff --check` pass.
+- [x] Recapture the screenshots and record the limits in `docs/classic-plus/validation.md`.
+
+**Dependencies:** 18E.
+**Files likely touched:** `draw.blood`, tests.
+**Spec:** UI-01, UI-03.
+
+## Task 18G: btop-style dot graphs
+
+At the user's request the thin line of 18F gives way to btop's graph style, in
+the design frame and in the app.
+
+**Acceptance criteria:**
+- [x] CPU and RX graphs are braille dot columns, coloured by height; gaps stay empty and a zero keeps one row of dots.
+- [x] The `.pen` Classic+ frame and its exported preview show the same style.
+- [x] ASCII, no colour and 16 colours keep the shape readable.
+
+**Verification:**
+- [x] `make test`, `make check` and `git diff --check` pass.
+- [x] Recapture the screenshots and update the spec and validation notes.
+
+**Dependencies:** 18F.
+**Files likely touched:** `draw.blood`, tests, `docs/btop-variants.pen` (local).
+**Spec:** UI-01, UI-03.
+
+## Checkpoint F: Full Classic+ screen — after Tasks 16–18G
+
+- [x] Full test/check/build gate passes; reference/full/compact/below-minimum screenshots and geometry assertions agree.
+- [x] The complete process/network interaction path works after resize and in fallback fixtures, with no false readouts or lost selection.
 - [ ] Present visual evidence for review; resolve material Classic+ deviations before final runtime/performance acceptance.
+
+Results 2026-12-26: `make test` (113 Blood tests, PTY smoke with each mode held
+across a shrink), `make check` and a fresh build pass. Screenshots at 144×44,
+120×36, 100×30, 80×24, 79×23, ASCII, 256, 16 and no colour are in
+`docs/classic-plus/checkpoint-f/` (local), rendered from the cells of a private
+tmux session, not photographed from a terminal window. In the same way, filter,
+select, shrink, restore, inspect, pin an interface and pause kept the selection.
+Interface removal, stale groups and hostile labels were checked with fixtures
+only. Deviations from the reference PNG are listed in
+`docs/classic-plus/validation.md` (local) and await review.
+
+After the pen fidelity pass (18A–18E), 2026-12-26: `make test` (116 Blood tests,
+PTY smoke), `make check` and a fresh build pass, and the screenshots are
+recaptured. The remaining differences from the `.pen` frame are listed in
+`docs/classic-plus/validation.md` (local) and await review.
 
 ## Task 19: Runtime regression path
 

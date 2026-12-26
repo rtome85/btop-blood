@@ -32,6 +32,11 @@ def exercise(exit_key, mode=None):
     )
     transcript = bytearray()
 
+    def resize(rows, cols):
+        transcript.clear()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        os.kill(process.pid, signal.SIGWINCH)
+
     def until(fragment):
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
@@ -44,7 +49,7 @@ def exercise(exit_key, mode=None):
         raise AssertionError(f"missing {fragment!r}; exit={process.poll()}; tail={transcript[-1000:]!r}")
 
     try:
-        until(b"processes")
+        until(b"tasks")
         assert termios.tcgetattr(slave) != original, "monitor never entered raw mode"
         if exit_key == b"q":
             os.write(master, b" ")
@@ -60,13 +65,23 @@ def exercise(exit_key, mode=None):
             os.write(master, b"\x1b")
             time.sleep(0.3)
             assert process.poll() is None, "q quit from inside the picker"
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 60, 0, 0))
-            os.kill(process.pid, signal.SIGWINCH)
+            resize(18, 60)
             until(b"Resize")
-            transcript.clear()
-            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
-            os.kill(process.pid, signal.SIGWINCH)
-            until(b"processes")
+            resize(40, 120)
+            until(b"tasks")
+            # An open mode is hidden by the resize prompt and comes back with it.
+            for keys, shown in MODES.values():
+                os.write(master, keys)
+                until(shown)
+                resize(18, 60)
+                until(b"Resize")
+                os.write(master, b"\r")  # neither applies nor closes while hidden
+                time.sleep(0.2)
+                resize(40, 120)
+                until(shown)
+                os.write(master, b"\x1b")
+                time.sleep(0.3)
+                transcript.clear()
             os.write(master, b"/")
             until(b"Enter apply")
             os.write(master, b"qzjk?m")  # command keys are filter text here
@@ -115,7 +130,7 @@ if __name__ == "__main__":
     for mode in MODES:
         exercise(b"\x03", mode)
     snapshot = subprocess.run([str(BINARY), "--once"], capture_output=True, timeout=8, check=True)
-    assert b"processes" in snapshot.stdout and b"memory" in snapshot.stdout
+    assert b"tasks" in snapshot.stdout and b"2 mem" in snapshot.stdout
     assert b"\x1b" not in snapshot.stdout, "plain snapshot contains escape sequences"
     no_tty = subprocess.run([str(BINARY)], capture_output=True, timeout=8)
     assert no_tty.returncode == 1 and b"interactive terminal required" in no_tty.stderr

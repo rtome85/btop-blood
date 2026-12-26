@@ -6,9 +6,8 @@ filesystem, one network interface, and a filterable process table with a read-on
 palette with rounded panels.
 
 The next version, `Classic+`, is being built in steps
-([progress](docs/tasks/todo.md)). Core measurements, interface selection, the root
-filesystem, the AMD GPU, CPU sensors, process selection, filtering, inspection and keyboard focus are done;
-the layout is still the initial one.
+([progress](docs/tasks/todo.md)). The measurements, the process workflows and the Classic+
+layout are in.
 
 ## Run
 
@@ -28,7 +27,13 @@ make
 ```
 
 Use a terminal of at least **80 × 24** cells. Resizing is automatic; smaller
-windows show a resize prompt. For a plain, non-interactive 120 × 40 snapshot:
+windows show a resize prompt. From **120 × 36** every readout is shown; below that there
+are fewer core meters, no User column and no network totals, and memory and disks share one
+column. The layout is drawn for 144 × 44.
+
+Colour follows the terminal: truecolor, 256, 16 or none (`NO_COLOR`). Selection and focus are
+also marked without colour. For a terminal or font without box-drawing glyphs, set
+`BLOOD_TERM_GLYPHS=ascii` (`TERM=dumb` does the same). For a plain, non-interactive 120 × 40 snapshot:
 
 ```sh
 ./btop-blood --once
@@ -68,7 +73,8 @@ there (in the filter they are text); only Ctrl-C still quits.
 - Process CPU uses one core as 100%, so multithreaded processes may exceed 100%.
   PID start times prevent spikes from PID reuse. Resident memory uses the OS
   page size. Exited, inaccessible, or malformed process entries are skipped, so
-  the count is of processes sampled, not of tasks or threads. The user column
+  the count is of processes sampled, not of threads, although the full layout labels it
+  `tasks` as the design does. The user column
   (wider windows) is the effective user from `/etc/passwd`; other accounts show
   their UID and `--` means it could not be read. No NSS or network lookup.
 - The highlight stays on the top row until you press ↑ or ↓. From then on it
@@ -93,7 +99,7 @@ there (in the filter they are text); only Ctrl-C still quits.
   used and available can add up to less than the total. I/O counts only the one
   block device behind `/` (the mapper device for an encrypted root, the sole
   member for btrfs). Overlay, tmpfs, network and multi-device roots show
-  `I/O N/A`. Windows under 29 rows omit both.
+  `I/O N/A`. Small windows omit root capacity and traffic first.
 - CPU clock is the mean of the online CPUs' CPUFreq readings; `~` marks one that
   includes the governor's requested frequency. Temperature is `k10temp`, labelled
   `Tdie` or `Tctl` as the driver reports it. Power is shown only on an APU, as
@@ -162,8 +168,8 @@ on the btop reference. [Compare them in the PDF](design-previews/comparison.pdf)
 | Process Lab | Process workspace with a selected-process inspector | [PNG](design-previews/process-lab.png) |
 
 These are static concepts with illustrative telemetry. Tree mode and the persistent inspector panel shown in
-the designs are not planned for this version. The executable supports the keys documented above, and the
-Classic+ layout itself is not implemented yet.
+the designs are not planned for this version. The executable follows Classic+ and supports the
+keys documented above.
 
 ## Limitations
 

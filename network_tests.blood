@@ -115,10 +115,10 @@ test "Auto follows the default route, never sums, and restarts history on a swit
         refresh(mut state)?
         assert name_of(state.shown) == "eth0" && state.data.rx_rate.is_none()
         assert state.rx_history.len() == 1 && state.rx_history[0].value.is_none()
-        let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 80, 24)
+        let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 144, 44)
         draw(mut screen.grid, state)
         let out = grid_text(screen.grid)
-        assert out.contains("network · eth0") && out.contains("RX total  2.9 KiB")
+        assert out.contains("3 net · eth0") && out.contains("2.9 KiB total")
 
         std.sys.write_text("/proc/net/dev", "")?
         refresh(mut state)?
