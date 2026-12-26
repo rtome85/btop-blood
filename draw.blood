@@ -117,7 +117,7 @@ priv fn panel(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, title: str, 
 }
 
 priv fn meter(mut g: terminal.Grid, x: u64, y: u64, width: u64, usage: u64, color: u32) {
-    let filled = std.num.min(width, width * std.num.min(1000, usage) / 1000)
+    let filled = std.num.min(width, (width * std.num.min(1000, usage) + 500) / 1000)
     for i in 0..width { text(mut g, x + i, y, 1, if i < filled { "━" } else { "╌" }, if i < filled { color } else { TRACK }) }
 }
 
@@ -326,7 +326,7 @@ priv fn core_grid(mut g: terminal.Grid, cpus: Vec<Cpu>, x: u64, y: u64, width: u
         let cy = y + i / across * step
         let core = cpus[i + 1]
         text(mut g, cx, cy, 4, "C${core.id ?? i}", MUTED)
-        meter(mut g, cx + 4, cy, delta(cell, 13), core.usage ?? 0, PURPLE)
+        meter(mut g, cx + 4, cy, delta(cell, 12), core.usage ?? 0, PURPLE)
         text(mut g, cx + delta(cell, 8), cy, 6, pad(reading(core.usage), 6), INK)
     }
     visible
@@ -924,8 +924,8 @@ priv fn header(mut g: terminal.Grid, s: State) {
     let end = g.cols - 2
     right(mut g, x, 0, end - x, clock, INK)
     let room = delta(end, x + width_of(clock) + 4)
-    let parts: Vec<str> = [s.host.clone(), s.model.clone()]
-    if s.data.uptime is .Some(seconds) { parts.push("up ${seconds / 3600}h ${seconds % 3600 / 60}m") }
+    let parts: Vec<str> = [s.host.clone(), "· ${s.model}"]
+    if s.data.uptime is .Some(seconds) { parts.push("· up ${seconds / 3600}h ${seconds % 3600 / 60}m") }
     let machine = rail(parts, room)
     let size = width_of(machine)
     if machine == "" {

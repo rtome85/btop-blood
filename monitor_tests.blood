@@ -1302,3 +1302,37 @@ test "sixteen colours use the ANSI palette, on a black ground" {
     let .Some(at) = layout(120, 40) else { assert false; return }
     assert terminal.pack_color(terminal.cell_style(screen.grid, at.proc.x + 2, at.proc.y + 4).bg) != black
 }
+
+test "filter, select, resize, inspect and choose an interface keep the selection in ASCII" {
+    let state = browser()
+    state.data.cpus = fixture().data.cpus
+    state.data.nics = fixture().data.nics
+    state.data.net_ok = true
+    let page = table_rows(80, 24)
+    tap(mut state, '/')
+    type_text(mut state, "a")
+    tap(mut state, terminal.KEY_ENTER)
+    tap(mut state, terminal.KEY_DOWN)
+    let held = chosen(state)
+    let _ = handle(mut state, .Key { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS }, table_rows(79, 24))
+    settle(mut state, table_rows(144, 44))
+    settle(mut state, page)
+    assert chosen(state) == held
+    tap(mut state, terminal.KEY_ENTER)
+    assert state.mode is .Inspect
+    assert painted(state, "dumb", "", .None, 80, 24).contains("PID      $held")
+    tap(mut state, terminal.KEY_ESCAPE)
+    tap(mut state, 'i')
+    tap(mut state, terminal.KEY_DOWN)
+    tap(mut state, terminal.KEY_ENTER)
+    assert state.pinned.is_some() && state.mode is .Normal && state.query == "a" && chosen(state) == held
+    let out = painted(state, "dumb", "", .None, 80, 24)
+    assert out.contains("filter /a") && out.contains(">${pad("$held", 7)}") && out.contains("manual . link up")
+}
+
+test "a short meter rounds to the nearest cell" {
+    let state = fixture()
+    state.data.cpus = [Cpu {}, Cpu { id: .Some(0), usage: .Some(145) }, Cpu { id: .Some(1), usage: .Some(20) }]
+    let out = painted(state, "xterm", "", .None, 144, 44)
+    assert out.contains("C0  ━╌╌╌") && out.contains("C1  ╌╌╌╌")
+}
