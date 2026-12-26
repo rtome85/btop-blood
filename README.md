@@ -1,13 +1,14 @@
 # btop / blood
 
 A btop-inspired, read-only Linux system monitor written in Blood. Live CPU
-history and per-core meters, memory and swap, one network interface, and a
-scrollable process table, with a dark palette and rounded panels.
+history and per-core meters, AMD GPU readings, memory and swap, the root
+filesystem, one network interface, and a scrollable process table, with a dark palette and rounded panels.
 
 The next version, `Classic+`, is being built in steps
-([progress](docs/tasks/todo.md)). Core measurements and interface selection are
-done; the layout is still the initial one, and the additional controls and sensors shown in the
-Pen designs below are not implemented yet.
+([progress](docs/tasks/todo.md)). Core measurements, interface selection, the root
+filesystem and the AMD GPU are done; the layout is still the initial one, and the
+remaining controls and sensors shown in the Pen designs below are not implemented
+yet.
 
 ## Run
 
@@ -69,6 +70,14 @@ restores terminal settings on quit and termination signals.
   through VPNs. Rates use actual elapsed monotonic time; totals are the
   interface's own counters. Switching interfaces or a counter reset starts again.
   A manual choice lasts for the session and shows `unavailable` if it goes away.
+- Root capacity comes from `statvfs("/")`; used includes reserved blocks, so
+  used and available can add up to less than the total. I/O counts only the one
+  block device behind `/` (the mapper device for an encrypted root, the sole
+  member for btrfs). Overlay, tmpfs, network and multi-device roots show
+  `I/O N/A`. Windows under 29 rows omit both.
+- The GPU is one `amdgpu` device: the boot display, else the lowest PCI address.
+  VRAM is the driver's reported figure, without shared (GTT) memory. Anything
+  unreadable shows `N/A`; `?` says why. Other vendors are not read.
 - Metrics reflect the available Linux `/proc` namespace. Containers may expose
   host-wide CPU/memory alongside a restricted process list. No data is sent
   anywhere, and the monitor never signals or modifies processes.
@@ -81,7 +90,8 @@ make check
 ```
 
 Blood tests cover parsing, CPU accounting, PID reuse, memory, interface counters
-and Auto selection, the interface picker, the libc boundary, keyboard handling,
+and Auto selection, the interface picker, the libc boundary, root filesystem and
+GPU discovery, keyboard handling,
 sorting, and rendering at several sizes. The Python PTY test checks raw mode,
 resizing, pause/help/picker, and restoration after `q`, Ctrl-C, and SIGTERM.
 `make check` runs Blood check and lint.
@@ -128,12 +138,13 @@ on the btop reference. [Compare them in the PDF](design-previews/comparison.pdf)
 | Signal | Larger history graphs, hardware rail, top-process summary | [PNG](design-previews/signal.png) |
 | Process Lab | Process workspace with a selected-process inspector | [PNG](design-previews/process-lab.png) |
 
-These are static concepts with illustrative telemetry. Disk/GPU/temperature
-readings, filtering, row selection, tree mode, and the inspector shown in the
+These are static concepts with illustrative telemetry. CPU temperature,
+frequency and power, filtering, row selection, tree mode, and the inspector shown in the
 designs are future work. The executable currently supports the keys documented
 above, and no design direction has been implemented yet.
 
 ## Limitations
 
-This first version omits disk/GPU sensors, filtering, and process control.
+This version omits CPU sensors, other disks and GPUs, filtering, and process
+control.
 Blood is pre-alpha; compiler compatibility may change before 1.0.

@@ -1,0 +1,354 @@
+namespace btop
+
+// Root filesystem sizes in bytes. `used` counts reserved blocks, so used + available can be
+// less than total.
+@derive(Copy)
+pub struct Capacity { pub total: u64 = 0, pub used: u64 = 0, pub available: u64 = 0 }
+
+// The visible `/` mount: its `major:minor`, filesystem type and source.
+pub struct Mount { pub number: str, pub kind: str, pub source: str }
+
+// Cumulative bytes moved by one block device at one instant.
+@derive(Copy)
+pub struct IoSample { pub at: u64 = 0, pub read: u64 = 0, pub written: u64 = 0 }
+
+// Traffic of the one block device behind `/`. An empty `device` means it could not be
+// attributed, and `reason` says why.
+pub struct RootIo {
+    pub device: str = "", pub number: str = "", pub reason: str = "",
+    pub found_at: Option<u64> = .None, pub last: Option<IoSample> = .None,
+    pub read_rate: Option<u64> = .None, pub write_rate: Option<u64> = .None
+}
+
+pub struct Unattributed { pub reason: str }
+
+// One sensor value, or why there is none.
+@derive(Copy)
+pub enum Gauge { Value(i64), Missing, Denied, Invalid, Faulted }
+
+// The one AMDGPU device on screen. `slot` is its PCI address, which survives the card and
+// hwmon numbers changing. `busy` is in tenths of a percent, VRAM in bytes and `temp` in
+// millidegrees Celsius.
+pub struct Gpu {
+    pub card: str, pub slot: str, pub name: str, pub hwmon: str = "", pub boot: bool = false,
+    pub busy: Gauge = .Missing, pub vram_used: Gauge = .Missing,
+    pub vram_total: Gauge = .Missing, pub temp: Gauge = .Missing
+}
+
+// Everything optional about the machine, prepared for drawing. Absent means unavailable.
+pub struct Hardware {
+    pub root: Option<Capacity> = .None, pub io: RootIo = RootIo {},
+    pub gpu: Option<Gpu> = .None, pub scanned_at: Option<u64> = .None
+}
+
+priv const MOUNT_LIMIT: u64 = 1048576
+priv const DEVICE_LIMIT: u64 = 4096
+priv const REDISCOVER: u64 = 5000000000
+priv const CARD_LIMIT: u64 = 64
+
+priv fn bytes(blocks: u64, size: u64) -> Option<u64> {
+    if size != 0 && blocks > std.u64.MAX / size { .None } else { .Some(blocks * size) }
+}
+
+pub fn capacity(fs: StatVfs) -> Option<Capacity> {
+    if fs.blocks == 0 || fs.frsize == 0 || fs.bfree > fs.blocks || fs.bavail > fs.blocks { return .None }
+    let .Some(total) = bytes(fs.blocks, fs.frsize) else { return .None }
+    // Neither count exceeds `blocks`, so these cannot overflow once `total` fits.
+    .Some(Capacity { total, used: (fs.blocks - fs.bfree) * fs.frsize, available: fs.bavail * fs.frsize })
+}
+
+priv fn root_capacity() -> Option<Capacity> needs { Libc } {
+    let .Some(fs) = file_system(c"/") else { return .None }
+    capacity(fs)
+}
+
+// mountinfo writes space, tab, newline and backslash as three octal digits.
+priv fn unescape(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < bytes.len() {
+        let code: Option<u64> = if bytes[i] == '\\' && i + 3 < bytes.len() {
+            try std.num.parse_u64_radix(text[i + 1..i + 4], 8)
+        } else {
+            .None
+        }
+        if code is .Some(value) {
+            out.push_byte(value.to_u8())
+            i += 4
+        } else {
+            out.push_byte(bytes[i])
+            i += 1
+        }
+    }
+    out.to_str() ?? text.clone()
+}
+
+// The last mount on `/` hides the earlier ones.
+pub fn root_mount(text: str) -> Option<Mount> {
+    let found: Option<Mount> = .None
+    for line in text.lines() {
+        // id parent major:minor root point options [optional...] - type source options
+        let f = std.text.split_whitespace(line)
+        if f.len() < 10 || f[4] != "/" { continue }
+        for i in 6..f.len() - 2 {
+            if f[i] != "-" { continue }
+            found = .Some(Mount { number: f[2].clone(), kind: f[i + 1].clone(), source: unescape(f[i + 2]) })
+            break
+        }
+    }
+    move found
+}
+
+priv fn last_part(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn device_name(number: str) -> Option<str> needs { std.sys.Fs } {
+    let text: Option<str> = try read_bounded("/sys/dev/block/$number/uevent", DEVICE_LIMIT)
+    let .Some(uevent) = text else { return .None }
+    for line in uevent.lines() {
+        if line.starts_with("DEVNAME=") { return .Some(line[8..line.len()].clone()) }
+    }
+    .None
+}
+
+priv fn members(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let listed: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(path)
+    let .Some(entries) = listed else { return [] }
+    let names: Vec<str> = []
+    for entry in entries { names.push(entry.name.clone()) }
+    move names
+}
+
+// btrfs mounts carry an anonymous device number, so the source path is followed to its
+// device, which must be the only member of its filesystem.
+priv fn btrfs_device(source: str) -> (str, str) needs { std.sys.Fs } fails { Unattributed } {
+    let unknown = "unknown btrfs device"
+    if !source.starts_with("/dev/") { fail Unattributed { reason: unknown.clone() } }
+    let target: Option<str> = try std.sys.Fs.resolve(source)
+    let .Some(path) = target else { fail Unattributed { reason: unknown.clone() } }
+    let name = last_part(path)
+    for id in members("/sys/fs/btrfs") {
+        let devices = members("/sys/fs/btrfs/$id/devices")
+        if !devices.contains(name) { continue }
+        if devices.len() != 1 { fail Unattributed { reason: "multi-device btrfs" } }
+        let number: Option<str> = try read_bounded("/sys/class/block/$name/dev", DEVICE_LIMIT)
+        let .Some(text) = number else { break }
+        return (move name, text.trim().clone())
+    }
+    fail Unattributed { reason: move unknown }
+}
+
+// The name and number of the block device behind `/`.
+priv fn root_device() -> (str, str) needs { std.sys.Fs } fails { Unattributed } {
+    let text: Option<str> = try read_bounded("/proc/self/mountinfo", MOUNT_LIMIT)
+    let .Some(table) = text else { fail Unattributed { reason: "mounts unreadable" } }
+    let .Some(mount) = root_mount(table) else { fail Unattributed { reason: "no root mount" } }
+    if !mount.number.starts_with("0:") {
+        let .Some(name) = device_name(mount.number) else { fail Unattributed { reason: "no block device" } }
+        return (move name, mount.number.clone())
+    }
+    if mount.kind != "btrfs" { fail Unattributed { reason: terminal.sanitize_visible(mount.kind) } }
+    btrfs_device(mount.source)?
+}
+
+// Block statistics count 512-byte sectors whatever the hardware sector size.
+priv fn sectors(text: str) -> Option<u64> {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    let .Some(count) = parsed else { return .None }
+    bytes(count, 512)
+}
+
+priv fn read_counters(device: str, number: str, at: u64) -> Option<IoSample> needs { std.sys.Fs } {
+    // Device numbers are reused, so the name must still match.
+    let .Some(name) = device_name(number) else { return .None }
+    if name != device { return .None }
+    let text: Option<str> = try read_bounded("/sys/dev/block/$number/stat", DEVICE_LIMIT)
+    let .Some(stat) = text else { return .None }
+    let f = std.text.split_whitespace(stat)
+    if f.len() < 11 { return .None }
+    let .Some(read) = sectors(f[2]) else { return .None }
+    let .Some(written) = sectors(f[6]) else { return .None }
+    .Some(IoSample { at, read, written })
+}
+
+// Read and write bytes per second; both warm up again if either counter went backwards.
+pub fn io_rates(before: IoSample, after: IoSample) -> (Option<u64>, Option<u64>) {
+    if after.read < before.read || after.written < before.written { return (.None, .None) }
+    let elapsed = delta(after.at, before.at)
+    (rate(after.read, before.read, elapsed), rate(after.written, before.written, elapsed))
+}
+
+priv fn root_io(prior: RootIo, now: u64, rebase: bool) -> RootIo needs { std.sys.Fs } {
+    let io = RootIo {
+        device: prior.device.clone(), number: prior.number.clone(), reason: prior.reason.clone(),
+        found_at: prior.found_at, last: if rebase { .None } else { prior.last }
+    }
+    let due = if io.found_at is .Some(at) { delta(now, at) >= REDISCOVER } else { true }
+    if due {
+        let found: Result<(str, str), Unattributed> = try root_device()
+        match found {
+            .Ok(pair) => {
+                if pair.0 != io.device || pair.1 != io.number { io.last = .None }
+                io.device = pair.0.clone()
+                io.number = pair.1.clone()
+                io.reason = ""
+            }
+            .Err(e) => {
+                io.device = ""
+                io.number = ""
+                io.reason = e.reason.clone()
+                io.last = .None
+            }
+        }
+        io.found_at = .Some(now)
+    }
+    if io.device == "" { return move io }
+    let sample = read_counters(io.device, io.number, now)
+    if sample is .Some(current) {
+        io.reason = ""
+        if io.last is .Some(before) {
+            let rates = io_rates(before, current)
+            io.read_rate = rates.0
+            io.write_rate = rates.1
+        }
+    } else {
+        io.reason = "counters unreadable"
+    }
+    io.last = sample
+    move io
+}
+
+priv fn fault(kind: std.sys.IoKind) -> Gauge {
+    if kind is .NotFound { .Missing } else if kind is .Denied { .Denied } else { .Faulted }
+}
+
+priv fn gauge(path: str) -> Gauge needs { std.sys.Fs } {
+    let text = read_bounded(path, DEVICE_LIMIT) catch {
+        std.sys.IoError { kind, .. } => return fault(kind),
+        std.Malformed { .. } => return .Invalid
+    }
+    let parsed: Option<i64> = try std.num.parse_i64(text.trim())
+    let .Some(value) = parsed else { return .Invalid }
+    .Value(value)
+}
+
+priv fn line_value(text: str, key: str) -> Option<str> {
+    for line in text.lines() {
+        if line.starts_with(key) { return .Some(line[key.len()..line.len()].clone()) }
+    }
+    .None
+}
+
+priv fn trimmed(path: str) -> str needs { std.sys.Fs } {
+    let text: Option<str> = try read_bounded(path, DEVICE_LIMIT)
+    let .Some(value) = text else { return "" }
+    value.trim().clone()
+}
+
+// The PCI address of the card, if the amdgpu driver owns it.
+priv fn amd_slot(card: str) -> Option<str> needs { std.sys.Fs } {
+    let text: Option<str> = try read_bounded("/sys/class/drm/$card/device/uevent", DEVICE_LIMIT)
+    let .Some(uevent) = text else { return .None }
+    let .Some(driver) = line_value(uevent, "DRIVER=") else { return .None }
+    if driver != "amdgpu" { return .None }
+    line_value(uevent, "PCI_SLOT_NAME=")
+}
+
+// `card<N>`, not a connector such as `card1-DP-1`.
+priv fn is_card(name: str) -> bool {
+    if !name.starts_with("card") { return false }
+    let number: Option<u64> = try std.num.parse_u64(name[4..name.len()])
+    number.is_some()
+}
+
+priv fn amd_cards() -> Vec<Gpu> needs { std.sys.Fs } {
+    let cards: Vec<Gpu> = []
+    let seen: u64 = 0
+    for card in members("/sys/class/drm") {
+        if !is_card(card) { continue }
+        seen += 1
+        if seen > CARD_LIMIT { break }
+        let .Some(slot) = amd_slot(card) else { continue }
+        let boot = trimmed("/sys/class/drm/$card/device/boot_vga") == "1"
+        let product = trimmed("/sys/class/drm/$card/device/product_name")
+        let name = terminal.sanitize_visible(if product == "" { "AMD GPU $slot" } else { product })
+        cards.push(Gpu { card: card.clone(), slot: move slot, name: move name, boot })
+    }
+    cards.sort_by { a, b => a.slot.cmp(b.slot) }
+    move cards
+}
+
+priv fn amd_hwmon(card: str) -> str needs { std.sys.Fs } {
+    let root = "/sys/class/drm/$card/device/hwmon"
+    for entry in members(root) {
+        if trimmed("$root/$entry/name") == "amdgpu" { return "$root/$entry" }
+    }
+    ""
+}
+
+// The device already shown stays; otherwise the boot display, then the lowest PCI address.
+priv fn discover(shown: str) -> Option<Gpu> needs { std.sys.Fs } {
+    let cards = amd_cards()
+    if cards.is_empty() { return .None }
+    let chosen: Option<u64> = .None
+    for i in 0..cards.len() {
+        if cards[i].slot == shown { chosen = .Some(i) }
+    }
+    if chosen.is_none() {
+        for i in 0..cards.len() {
+            if cards[i].boot { chosen = .Some(i); break }
+        }
+    }
+    let at = chosen ?? 0
+    let card = cards[at].card.clone()
+    .Some(Gpu {
+        card: card.clone(), slot: cards[at].slot.clone(), name: cards[at].name.clone(),
+        hwmon: amd_hwmon(card), boot: cards[at].boot
+    })
+}
+
+priv fn read_gpu(known: Gpu) -> Gpu needs { std.sys.Fs } {
+    let gpu = Gpu {
+        card: known.card.clone(), slot: known.slot.clone(), name: known.name.clone(),
+        hwmon: known.hwmon.clone(), boot: known.boot
+    }
+    // The card number may now belong to another device, or to none.
+    if (amd_slot(gpu.card) ?? "") != gpu.slot { return move gpu }
+    let root = "/sys/class/drm/${gpu.card}/device"
+    gpu.busy = match gauge("$root/gpu_busy_percent") {
+        .Value(percent) => if percent >= 0 && percent <= 100 { .Value(percent * 10) } else { .Invalid },
+        other => other
+    }
+    gpu.vram_used = gauge("$root/mem_info_vram_used")
+    gpu.vram_total = gauge("$root/mem_info_vram_total")
+    if gpu.vram_total is .Value(total) { if total <= 0 { gpu.vram_total = .Invalid } }
+    if gpu.vram_used is .Value(used) {
+        if used < 0 { gpu.vram_used = .Invalid }
+        if gpu.vram_total is .Value(total) {
+            if used > total { gpu.vram_used = .Invalid; gpu.vram_total = .Invalid }
+        }
+    }
+    if gpu.hwmon != "" {
+        gpu.temp = if trimmed("${gpu.hwmon}/temp1_fault") == "1" { .Faulted } else { gauge("${gpu.hwmon}/temp1_input") }
+        // Outside absolute zero to 1000°C is not a temperature.
+        if gpu.temp is .Value(t) { if t < -273150 || t > 1000000 { gpu.temp = .Invalid } }
+    }
+    move gpu
+}
+
+pub fn collect(prior: Hardware, now: u64, rebase: bool) -> Hardware needs { std.sys.Fs, Libc } {
+    let due = if prior.scanned_at is .Some(at) { delta(now, at) >= REDISCOVER } else { true }
+    let found: Option<Gpu> = if due {
+        discover(if prior.gpu is .Some(gpu) { gpu.slot } else { "" })
+    } else {
+        prior.gpu.clone()
+    }
+    let gpu: Option<Gpu> = if found is .Some(known) { .Some(read_gpu(known)) } else { .None }
+    Hardware {
+        root: root_capacity(), io: root_io(prior.io, now, rebase),
+        gpu: move gpu, scanned_at: if due { .Some(now) } else { prior.scanned_at }
+    }
+}

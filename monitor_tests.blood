@@ -351,7 +351,7 @@ priv fn proc_fixture(ticks: u64) needs { std.sys.Fs } fails { std.sys.IoError } 
 }
 
 test "a failed required read goes stale, leaves a gap and warms up after recovery" {
-    provide { std.sys.MemFs, Pages } {
+    provide { std.sys.MemFs, Pages, Libc } {
         std.sys.Fs.make_dir_all("/proc")?
         std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\nMemAvailable: 40 kB\n")?
         proc_fixture(100)?
@@ -386,7 +386,7 @@ test "a failed required read goes stale, leaves a gap and warms up after recover
 }
 
 test "resuming warms up instead of averaging the pause" {
-    provide { std.sys.MemFs, Pages } {
+    provide { std.sys.MemFs, Pages, Libc } {
         std.sys.Fs.make_dir_all("/proc/net")?
         std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
         std.sys.Fs.make_dir_all("/sys/class/net/eth0")?

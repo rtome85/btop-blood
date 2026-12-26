@@ -95,7 +95,7 @@ priv fn counters(a: u64, b: u64) needs { std.sys.Fs } fails { std.sys.IoError } 
 }
 
 test "Auto follows the default route, never sums, and restarts history on a switch" {
-    provide { std.sys.MemFs, Pages } {
+    provide { std.sys.MemFs, Pages, Libc } {
         std.sys.Fs.make_dir_all("/proc/net")?
         std.sys.write_text("/proc/stat", "cpu 1 0 0 1 0 0 0 0\n")?
         std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
@@ -219,7 +219,7 @@ test "a long list scrolls to keep the highlight visible" {
 }
 
 test "a removed manual interface stays pinned until Auto is chosen again" {
-    provide { std.sys.MemFs, Pages } {
+    provide { std.sys.MemFs, Pages, Libc } {
         std.sys.Fs.make_dir_all("/proc/net")?
         std.sys.write_text("/proc/stat", "cpu 1 0 0 1 0 0 0 0\n")?
         std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?

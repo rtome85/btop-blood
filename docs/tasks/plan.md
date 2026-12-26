@@ -1,6 +1,6 @@
 # Implementation Plan: Classic+ V1
 
-Status: approved by the user on 2026-12-26; Tasks 1–6 merged, Task 7 next (last updated 2026-12-26).
+Status: approved by the user on 2026-12-26; Tasks 1–6 merged, Tasks 7–9 done on a branch, Task 10 next (last updated 2026-12-26).
 Created 2026-12-26.
 
 Source spec: [Classic+ V1](../classic-plus/SPEC.md).
@@ -231,6 +231,6 @@ and measured timing are explicit tasks with stop/evidence conditions. If a
 dependency or support promise needs changing, revise the spec before coding.
 
 The user approved `plan.md` and `todo.md` together on 2026-12-26. Tasks 1–6 are
-merged; progress is tracked in `todo.md`. `/docs/` and `/design-previews/`
+merged and 7–9 are on `feat/classic-plus-checkpoint-c`; progress is tracked in `todo.md`. `/docs/` and `/design-previews/`
 remain ignored; the
 `docs/tasks/` files are versioned separately from those local reference artifacts.

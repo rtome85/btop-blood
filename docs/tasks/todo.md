@@ -1,6 +1,7 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–6 and Checkpoints A–B done and merged; Task 7 is next (last updated 2026-12-26).
+Status: Tasks 1–6 and Checkpoints A–B merged; Tasks 7–9 and Checkpoint C done on
+`feat/classic-plus-checkpoint-c`, not yet merged; Task 10 is next (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -168,14 +169,14 @@ to the existing memory panel. Introduce the small hardware collector file and
 its independent tests when this visible measurement needs them.
 
 **Acceptance criteria:**
-- [ ] Root total/used/available and meter match HW-04, with checked products, valid counts and independent unavailable behavior.
-- [ ] Prepared hardware values feed `main.blood` and `draw.blood`; painting performs no source reads, and filesystem failure cannot stop core monitoring.
-- [ ] Hardware tests and source prerequisites are wired in; capacity appears in full/current space and is safely condensed or omitted at minimum size.
+- [x] Root total/used/available and meter match HW-04, with checked products, valid counts and independent unavailable behavior.
+- [x] Prepared hardware values feed `main.blood` and `draw.blood`; painting performs no source reads, and filesystem failure cannot stop core monitoring.
+- [x] Hardware tests and source prerequisites are wired in; capacity appears in full/current space and is safely condensed or omitted at minimum size.
 
 **Verification:**
-- [ ] `.blood/bin/blood test hardware_tests.blood` covers the fragment fixture, permission failure, zero total and overflow.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds and rebuilds after changing the new production source.
-- [ ] `./btop-blood --once` shows root used/total consistent with a normal-user filesystem-stat reading; do not compare incompatible percentage formulas blindly.
+- [x] `.blood/bin/blood test hardware_tests.blood` covers the fragment fixture, permission failure, zero total and overflow.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds and rebuilds after changing the new production source.
+- [x] `./btop-blood --once` shows root used/total consistent with a normal-user filesystem-stat reading; do not compare incompatible percentage formulas blindly.
 
 **Dependencies:** Tasks 4, 6 (Checkpoint B).
 **Files likely touched:** `hardware.blood`, `hardware_tests.blood`, `main.blood`, `draw.blood`, `Makefile`.
@@ -187,14 +188,14 @@ its independent tests when this visible measurement needs them.
 source and show rates beside root capacity, retaining N/A for ambiguous sources.
 
 **Acceptance criteria:**
-- [ ] Mountinfo parsing handles optional fields, escapes and visible root selection; supported single-device btrfs resolves its block source rather than guessing by label.
-- [ ] One attributed device supplies rates in 512-byte-sector units over actual elapsed time; reset/source replacement warms up again and parent/child devices are never summed.
-- [ ] Overlay/tmpfs/network/ambiguous multi-device roots preserve capacity and explicitly mark root I/O unavailable, with the device/reason exposed appropriately.
+- [x] Mountinfo parsing handles optional fields, escapes and visible root selection; supported single-device btrfs resolves its block source rather than guessing by label.
+- [x] One attributed device supplies rates in 512-byte-sector units over actual elapsed time; reset/source replacement warms up again and parent/child devices are never summed.
+- [x] Overlay/tmpfs/network/ambiguous multi-device roots preserve capacity and explicitly mark root I/O unavailable, with the device/reason exposed appropriately.
 
 **Verification:**
-- [ ] `.blood/bin/blood test hardware_tests.blood` covers root mapping, partition/mapper pairs, btrfs, ambiguity and HW-05's 2048-sector example.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] In `make run`, compare the labelled root source to readable mount/block metadata; lack of attribution is recorded, not replaced with machine-wide I/O.
+- [x] `.blood/bin/blood test hardware_tests.blood` covers root mapping, partition/mapper pairs, btrfs, ambiguity and HW-05's 2048-sector example.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] In `make run`, compare the labelled root source to readable mount/block metadata; lack of attribution is recorded, not replaced with machine-wide I/O.
 
 **Dependencies:** Task 7.
 **Files likely touched:** `hardware.blood`, `hardware_tests.blood`, `main.blood`, `draw.blood`.
@@ -206,14 +207,14 @@ source and show rates beside root capacity, retaining N/A for ambiguous sources.
 reported VRAM and temperature to the existing CPU area.
 
 **Acceptance criteria:**
-- [ ] Boot-VGA/canonical-PCI selection, card1/nonzero-hwmon discovery, re-enumeration and source disappearance meet HW-01 without hardcoded model/path ids.
-- [ ] Busy, VRAM and temperature validate independently; true zero busy remains 0%, absent/invalid/denied fields are N/A and no GTT/controller-activity substitution occurs.
-- [ ] Cached discovery observes the specified slow cadence and bounded reads; a missing/non-AMD GPU leaves the rest of the app usable and clearly labelled.
+- [x] Boot-VGA/canonical-PCI selection, card1/nonzero-hwmon discovery, re-enumeration and source disappearance meet HW-01 without hardcoded model/path ids.
+- [x] Busy, VRAM and temperature validate independently; true zero busy remains 0%, absent/invalid/denied fields are N/A and no GTT/controller-activity substitution occurs.
+- [x] Cached discovery observes the specified slow cadence and bounded reads; a missing/non-AMD GPU leaves the rest of the app usable and clearly labelled.
 
 **Verification:**
-- [ ] `.blood/bin/blood test hardware_tests.blood` covers HW-01/HW-03 plus multiple cards, independent source failures and rediscovery timing.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] `./btop-blood --once` and `make run` show the discovered device or explicit N/A; verify readable source values without vendor tools/root.
+- [x] `.blood/bin/blood test hardware_tests.blood` covers HW-01/HW-03 plus multiple cards, independent source failures and rediscovery timing.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] `./btop-blood --once` and `make run` show the discovered device or explicit N/A; verify readable source values without vendor tools/root.
 
 **Dependencies:** Task 7; execute after Task 8 in the default order.
 **Files likely touched:** `hardware.blood`, `hardware_tests.blood`, `main.blood`, `draw.blood`.
@@ -221,9 +222,19 @@ reported VRAM and temperature to the existing CPU area.
 
 ## Checkpoint C: Root and GPU measurements — after Tasks 7–9
 
-- [ ] `make test`, `make check`, and a fresh build pass on fixtures without requiring a physical AMD card.
-- [ ] The current screen presents root capacity/I/O and GPU data with truthful identity, units and optional-data failures.
-- [ ] Record available host readings and the unsupported-root/no-GPU cases for review before adding more source classes.
+- [x] `make test`, `make check`, and a fresh build pass on fixtures without requiring a physical AMD card.
+- [x] The current screen presents root capacity/I/O and GPU data with truthful identity, units and optional-data failures.
+- [x] Record available host readings and the unsupported-root/no-GPU cases for review before adding more source classes.
+
+Results 2026-12-26: `make test` (64 Blood tests, PTY smoke), `make check` and a
+fresh build pass; the hardware tests use in-memory fixtures, apart from one
+`statvfs("/")` check, and need no AMD card. On the primary machine as a normal
+user, root capacity matched `stat -f`, root I/O on `dm-0` (single-device btrfs)
+followed a 300 MiB test write, and GPU busy, VRAM and temperature matched sysfs.
+Unsupported roots and missing, non-AMD, removed or faulted GPUs were checked with
+fixtures only; a denied source only through its error mapping. Details are in
+`docs/classic-plus/validation.md` (local). Root capacity and I/O are omitted below 29
+rows, including at 80×24.
 
 ## Task 10: CPU sensors
 
