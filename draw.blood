@@ -121,7 +121,8 @@ priv fn panel(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, title: str, 
 
 priv fn meter(mut g: terminal.Grid, x: u64, y: u64, width: u64, usage: u64, color: u32) {
     let filled = std.num.min(width, (width * std.num.min(1000, usage) + 500) / 1000)
-    for i in 0..width { text(mut g, x + i, y, 1, if i < filled { "━" } else { "╌" }, if i < filled { color } else { TRACK }) }
+    // A solid bar; `adapt` thins the track where colour cannot set it apart.
+    for i in 0..width { text(mut g, x + i, y, 1, "▄", if i < filled { color } else { TRACK }) }
 }
 
 // One column per value, filled from the bottom up to `ceiling`: the top cell of each column
@@ -1027,8 +1028,24 @@ priv fn limit_colors(mut g: terminal.Grid) {
 
 // Fits a finished frame to what the terminal can show.
 priv fn adapt(mut g: terminal.Grid, s: State) {
-    if s.basic { limit_colors(mut g) }
+    if s.mono || g.glyphs is .Ascii { thin_tracks(mut g) }
     asciify(mut g)
+    if s.basic { limit_colors(mut g) }
+}
+
+// Without colours, or in ASCII, a meter's track takes its own glyph.
+priv fn thin_tracks(mut g: terminal.Grid) {
+    let track = terminal.pack_color(terminal.hex_color(TRACK))
+    let plain = g.glyphs is .Ascii
+    for row in 0..g.rows {
+        for col in 0..g.cols {
+            if terminal.cell_text(g, col, row) != "▄" { continue }
+            let style = terminal.cell_style(g, col, row)
+            let empty = terminal.pack_color(style.fg) == track
+            let mark = if plain { if empty { "." } else { "=" } } else if empty { "▁" } else { "▄" }
+            put(mut g, col, row, 1, mark, style)
+        }
+    }
 }
 
 // The ASCII form of a border or mark that `draw` uses; empty for anything else.
@@ -1038,8 +1055,8 @@ priv fn plain_glyph(s: str) -> str {
     else if s == "│" { "|" }
     // The focused panel stays distinct from the others.
     else if "╔╗╚╝║".contains(s) { "#" }
-    else if s == "═" || s == "━" { "=" }
-    else if s == "╌" || s == "·" { "." }
+    else if s == "═" { "=" }
+    else if s == "·" { "." }
     else if s == "›" { ">" }
     else if s == "●" { "*" }
     else if s == "↑" { "^" }

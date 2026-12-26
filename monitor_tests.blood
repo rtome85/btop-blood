@@ -1262,7 +1262,7 @@ test "every colour depth keeps the same text, so nothing depends on colour alone
     let state = fixture()
     state.data.load = .Some(Load { one: 46, five: 92, fifteen: 201 })
     let full = painted(state, "xterm-256color", "truecolor", .None, 120, 40)
-    assert full.contains("›       42") && full.contains("╔") && full.contains("━") && full.contains("╌")
+    assert full.contains("›       42") && full.contains("╔") && full.contains("▄")
     for term in ["xterm-256color", "xterm"] { assert painted(state, term, "", .None, 120, 40) == full }
     let screen = terminal.Screen.from_caps(terminal.caps_for_env("xterm", "", .None, .None, true), .Dark, 120, 40)
     draw(mut screen.grid, state)
@@ -1371,8 +1371,12 @@ test "filter, select, resize, inspect and choose an interface keep the selection
 test "a short meter rounds to the nearest cell" {
     let state = fixture()
     state.data.cpus = [Cpu {}, Cpu { id: .Some(0), usage: .Some(145) }, Cpu { id: .Some(1), usage: .Some(20) }]
+    let solid = painted(state, "xterm", "", .None, 144, 44)
+    assert solid.contains("C0  ▄▄▄▄▄▄▄ 15%") && solid.contains("C1  ▄▄▄▄▄▄▄  2%")
+    // Without colour the track has its own glyph, so the filled cells can still be counted.
+    state.mono = true
     let out = painted(state, "xterm", "", .None, 144, 44)
-    assert out.contains("C0  ━╌╌╌╌╌╌ 15%") && out.contains("C1  ╌╌╌╌╌╌╌  2%")
+    assert out.contains("C0  ▄▁▁▁▁▁▁ 15%") && out.contains("C1  ▁▁▁▁▁▁▁  2%")
     assert painted(state, "xterm", "", .None, 80, 24).contains("14.5%")
 }
 
@@ -1391,7 +1395,7 @@ test "the CPU panel follows the frame's columns and rows at the reference size" 
     assert span(screen.grid, 4, 6, 6) == "100%──" && span(screen.grid, 66, 10, 2) == "──" && span(screen.grid, 68, 10, 1) == " "
     assert span(screen.grid, 5, 13, 1) == "0" && span(screen.grid, 8, 14, 4) == "-60s" && span(screen.grid, 65, 14, 3) == "now"
     assert span(screen.grid, 72, 4, 16) == "16 logical cores"
-    assert span(screen.grid, 72, 6, 16) == "C0  ━━━━━━━ 100%"
+    assert span(screen.grid, 72, 6, 16) == "C0  ▄▄▄▄▄▄▄ 100%"
     assert span(screen.grid, 88, 6, 3) == "C1 " && span(screen.grid, 105, 6, 3) == "C2 " && span(screen.grid, 121, 6, 3) == "C3 "
     assert span(screen.grid, 121, 12, 3) == "C15" && span(screen.grid, 71, 13, 2) == "──"
     // All sixteen still fit in the smallest full layout.

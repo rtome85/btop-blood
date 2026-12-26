@@ -35,6 +35,8 @@ pub struct State {
     pub hw: Hardware = Hardware {},
     // The terminal has only the 16 ANSI colours.
     pub basic: bool = false,
+    // Nothing is shown in colour: `NO_COLOR`, or the plain snapshot.
+    pub mono: bool = false,
     // Read once, on the first refresh.
     pub users: Option<Map<u64, str>> = .None
 }
@@ -338,6 +340,8 @@ pub fn main() -> u8 {
             let ready: Option<()> = try refresh(mut state)
             if ready.is_none() { return 1 }
             state.clock = wall_clock()
+            // The snapshot is text alone.
+            state.mono = true
             let screen = terminal.Screen.from_caps(terminal.caps_for("xterm-256color", "truecolor", .None, .None), .Dark, 120, 40)
             draw(mut screen.grid, state)
             for row in 0..screen.grid.rows {
@@ -374,6 +378,7 @@ pub fn main() -> u8 {
             bound_scroll(mut state, screen.grid.cols, screen.grid.rows)
             // Replies from the terminal can raise the depth after startup.
             state.basic = screen.caps.color is .C16
+            state.mono = screen.caps.color is .Mono
             draw(mut screen.grid, state)
             revision += 1
             let bytes = screen.present(revision)
