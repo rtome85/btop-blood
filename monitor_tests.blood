@@ -1456,3 +1456,8 @@ test "a machine with no sensors, GPU or root data says so at every profile" {
     let help = std.text.join(help_lines(state), "\n")
     assert help.contains("no k10temp") && help.contains("GPU: no AMD device found.")
 }
+
+test "help names what the compact profile leaves out" {
+    let help = std.text.join(help_lines(fixture()), "\n")
+    for omission in ["fewer cores", "no User column", "net totals", "root disk"] { assert help.contains(omission) }
+}
