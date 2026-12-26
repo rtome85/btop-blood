@@ -1,6 +1,6 @@
 BLOOD ?= .blood/bin/blood
 
-.PHONY: run test check clean
+.PHONY: run test check bench clean
 
 btop-blood: main.blood metrics.blood network.blood draw.blood platform.blood hardware.blood package.blood package.lock
 	$(BLOOD) build -o ./btop-blood
@@ -15,6 +15,9 @@ test: btop-blood
 check:
 	$(BLOOD) check
 	$(BLOOD) lint
+
+bench: btop-blood
+	$(BLOOD) bench -k classic --samples 100
 
 clean:
 	rm -f btop-blood
