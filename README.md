@@ -29,7 +29,11 @@ make
 Use a terminal of at least **80 × 24** cells. Resizing is automatic; smaller
 windows show a resize prompt. From **120 × 36** every readout is shown; below that there
 are fewer core meters, no User column and no network totals, and memory and disks share one
-column. The layout is drawn for 144 × 44. For a plain, non-interactive 120 × 40 snapshot:
+column. The layout is drawn for 144 × 44.
+
+Colour follows the terminal: truecolor, 256, 16 or none (`NO_COLOR`). Selection and focus are
+also marked without colour. For a terminal or font without box-drawing glyphs, set
+`BLOOD_TERM_GLYPHS=ascii` (`TERM=dumb` does the same). For a plain, non-interactive 120 × 40 snapshot:
 
 ```sh
 ./btop-blood --once

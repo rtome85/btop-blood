@@ -511,9 +511,8 @@ priv const NET_VALUES: u64 = 16
 
 priv fn network_panel(mut g: terminal.Grid, s: State, at: Layout) {
     let box = at.net
-    let title: str = "3 net"
-    if s.shown is .Some(id) { title = "3 net · ${terminal.sanitize_visible(id.name)}" }
-    title.push(condition(s, false))
+    let title = "3 net${condition(s, false)}"
+    if s.shown is .Some(id) { title.push(" · ${terminal.sanitize_visible(id.name)}") }
     panel(mut g, box.x, box.y, box.w, box.h, title, RED, s.focus is .Net)
     let x = box.x + 2
     let y = box.y + 1
@@ -843,6 +842,72 @@ priv fn footer(s: State, width: u64) -> str {
     rail(hints, width)
 }
 
+// The ANSI colour for each role. Left to quantize, the dark ground comes out blue.
+priv fn basic_color(color: terminal.Color) -> terminal.Color {
+    let roles: [(u32, u8); 14] = [
+        (BG, 0), (HEADING, 0), (INK, 15), (MUTED, 7), (RULE, 8), (TRACK, 8), (SELECTED, 4),
+        (PURPLE, 13), (PURPLE_FILL, 5), (GREEN, 10), (RED, 9), (RED_FILL, 1), (TEAL, 14), (GOLD, 11)
+    ]
+    let packed = terminal.pack_color(color)
+    for role in roles {
+        if terminal.pack_color(terminal.hex_color(role.0)) == packed { return terminal.ansi(role.1) }
+    }
+    color
+}
+
+priv fn limit_colors(mut g: terminal.Grid) {
+    for row in 0..g.rows {
+        for col in 0..g.cols {
+            let cell = terminal.cell_text(g, col, row)
+            if cell == "" { continue }
+            let style = terminal.cell_style(g, col, row)
+            let mapped = terminal.style_full(basic_color(style.fg), basic_color(style.bg), style.attr)
+            put(mut g, col, row, 2, cell, mapped)
+        }
+    }
+}
+
+// Fits a finished frame to what the terminal can show.
+priv fn adapt(mut g: terminal.Grid, s: State) {
+    if s.basic { limit_colors(mut g) }
+    asciify(mut g)
+}
+
+// The ASCII form of a border or mark that `draw` uses; empty for anything else.
+priv fn plain_glyph(s: str) -> str {
+    if "╭╮╰╯".contains(s) { "+" }
+    else if s == "─" { "-" }
+    else if s == "│" { "|" }
+    // The focused panel stays distinct from the others.
+    else if "╔╗╚╝║".contains(s) { "#" }
+    else if s == "═" || s == "━" { "=" }
+    else if s == "╌" || s == "·" { "." }
+    else if s == "›" { ">" }
+    else if s == "●" { "*" }
+    else if s == "↑" { "^" }
+    else if s == "↓" { "v" }
+    else if s == "°" { " " }
+    else if s == "▏" { "_" }
+    else if s == "…" { "~" }
+    else if s == "×" { "x" }
+    else { "" }
+}
+
+// The engine gives graph blocks ASCII forms but not borders or marks, so a finished frame has
+// them swapped. The same characters inside a label are swapped with them.
+priv fn asciify(mut g: terminal.Grid) {
+    if !(g.glyphs is .Ascii) { return }
+    for row in 0..g.rows {
+        for col in 0..g.cols {
+            let cell = terminal.cell_text(g, col, row)
+            // ASCII is one byte, and a wide cell's second half is empty.
+            if cell.len() < 2 { continue }
+            let plain = plain_glyph(cell)
+            if plain != "" { put(mut g, col, row, 1, plain, terminal.cell_style(g, col, row)) }
+        }
+    }
+}
+
 // Brand, numbered focus targets, the machine and, right-aligned so a long hostname cannot push
 // it off screen, the clock and sample interval.
 priv fn header(mut g: terminal.Grid, s: State) {
@@ -879,7 +944,10 @@ pub fn draw(mut g: terminal.Grid, s: State) {
         text(mut g, 1, 1, delta(g.cols, 2), "btop / blood", PURPLE)
         // Every open mode consumes q.
         let quit = if s.mode is .Normal { "q" } else { "Ctrl-C" }
-        text(mut g, 1, 3, delta(g.cols, 2), "Resize to at least 80 × 24. Press $quit to quit.", INK)
+        text(mut g, 1, 3, delta(g.cols, 2), "Resize to at least 80 × 24.", INK)
+        text(mut g, 1, 4, delta(g.cols, 2), "Press $quit to quit.", INK)
+        text(mut g, 1, 5, delta(g.cols, 2), "? opens help once resized.", MUTED)
+        adapt(mut g, s)
         return
     }
     header(mut g, s)
@@ -905,4 +973,5 @@ pub fn draw(mut g: terminal.Grid, s: State) {
         popup(mut g, s, w, inspector_lines(s, w - 4), if s.paused { "process · paused, values frozen" } else { "process" }, TEAL)
     }
     if s.mode is .Help { popup(mut g, s, HELP_WIDTH, help_lines(s), "keys & metrics", PURPLE) }
+    adapt(mut g, s)
 }

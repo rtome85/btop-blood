@@ -1163,10 +1163,142 @@ test "warming up, stale, paused and missing readings look different" {
     assert cold.contains("warming up") && cold.contains("↓ download") && cold.contains("● LIVE")
     state.paused = true
     let paused = screen_text(state, 144, 44)
-    assert paused.contains("1 cpu · PAUSED") && paused.contains("3 net · eth0 · PAUSED") && paused.contains("● PAUSED")
+    assert paused.contains("1 cpu · PAUSED") && paused.contains("3 net · PAUSED · eth0") && paused.contains("● PAUSED")
     state.data.cpu_stale = true
     let stale = screen_text(state, 144, 44)
     assert stale.contains("1 cpu · STALE") && stale.contains("● PAUSED · STALE")
     state.data.net_ok = false
     assert screen_text(state, 144, 44).contains("network data N/A")
+}
+
+priv fn painted(state: State, term: str, colorterm: str, glyph: Option<str>, cols: u16, rows: u16) -> str {
+    let screen = terminal.Screen.from_caps(terminal.caps_for(term, colorterm, glyph, .None), .Dark, cols, rows)
+    draw(mut screen.grid, state)
+    assert screen.present(1) > 0
+    grid_text(screen.grid)
+}
+
+// Labels as a hostile machine might give them: wide, combining and longer than any column.
+priv fn hostile() -> State {
+    let state = crowded()
+    let long = "漢字漢字e\u{301}漢字漢字漢字漢字e\u{301}漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字"
+    state.host = long.clone()
+    state.model = long.clone()
+    for i in 0..state.data.procs.len() {
+        state.data.procs[i].name = long.clone()
+        state.data.procs[i].user = long.clone()
+    }
+    state.shown = .Some(NicId { name: long.clone(), index: .Some(2) })
+    state.data.nics = [Nic { id: NicId { name: long.clone(), index: .Some(2) }, up: .Some(true), rx: 1, tx: 1 }]
+    state.query = "漢"
+    move state
+}
+
+test "wide and combining labels fit by cells, leaving numbers and borders whole" {
+    let state = hostile()
+    let modes: Vec<Mode> = [.Normal, .Picker, .Filter, .Inspect, .Help]
+    let sizes: Vec<(u16, u16)> = [(80, 24), (120, 36), (144, 44)]
+    for size in sizes {
+        for mode in modes {
+            state.mode = mode
+            state.edit = state.query.clone()
+            state.detail = .Some(Detail { pid: 4000000, started: 0, name: "漢字".repeat(60), read: true, command: .Some("漢字 ".repeat(300)) })
+            let out = painted(state, "xterm-256color", "truecolor", .None, size.0, size.1)
+            for line in out.lines() {
+                assert std.text.str_width(line) == size.0.to_u64() && line.ends_with("  ")
+            }
+        }
+        state.mode = .Normal
+        let out = painted(state, "xterm-256color", "truecolor", .None, size.0, size.1)
+        assert out.contains("4000000") && out.contains("1600.0") && out.contains("1023M") && out.contains("[1s]")
+        let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, size.0, size.1)
+        draw(mut screen.grid, state)
+        let .Some(at) = layout(size.0.to_u64(), size.1.to_u64()) else { assert false; return }
+        for row in at.proc.y + 1..at.proc.y + at.proc.h - 1 {
+            assert terminal.cell_text(screen.grid, at.proc.x, row) == "║"
+            assert terminal.cell_text(screen.grid, at.proc.x + at.proc.w - 1, row) == "║"
+        }
+    }
+}
+
+test "every colour depth keeps the same text, so nothing depends on colour alone" {
+    let state = fixture()
+    state.data.load = .Some(Load { one: 46, five: 92, fifteen: 201 })
+    let full = painted(state, "xterm-256color", "truecolor", .None, 120, 40)
+    assert full.contains("›     42") && full.contains("╔") && full.contains("━") && full.contains("╌")
+    for term in ["xterm-256color", "xterm"] { assert painted(state, term, "", .None, 120, 40) == full }
+    let screen = terminal.Screen.from_caps(terminal.caps_for_env("xterm", "", .None, .None, true), .Dark, 120, 40)
+    draw(mut screen.grid, state)
+    assert screen.present(1) > 0 && grid_text(screen.grid) == full
+}
+
+test "the ASCII fallback draws panels, selection, meters and traces in ASCII" {
+    let state = fixture()
+    state.rx_history = [Point { at: 1000000000, value: .Some(3145728) }]
+    let modes: Vec<Mode> = [.Normal, .Picker, .Filter, .Inspect, .Help]
+    let sizes: Vec<(u16, u16)> = [(60, 18), (80, 24), (144, 44)]
+    for size in sizes {
+        for mode in modes {
+            state.mode = mode
+            state.detail = .Some(Detail { pid: 42, started: 500, name: "worker", read: true, command: .Some("worker --run") })
+            let out = painted(state, "xterm", "", .Some("ascii"), size.0, size.1)
+            for c in out.chars() { assert c < 128 }
+        }
+    }
+    state.mode = .Normal
+    let out = painted(state, "dumb", "", .None, 144, 44)
+    assert out.contains("+- 1 cpu") && out.contains("#= 4 proc") && out.contains(">     42")
+    assert out.contains("====") && out.contains("....") && out.contains("v download") && out.contains("* LIVE")
+    // The traces come from the engine's ASCII levels.
+    assert out.contains("###")
+}
+
+test "an open mode survives shrinking below the minimum and coming back" {
+    let state = browser()
+    state.data.nics = fixture().data.nics
+    state.data.cpus = fixture().data.cpus
+    let openers: Vec<u32> = ['/', 'i', terminal.KEY_ENTER, '?']
+    for opener in openers {
+        state.mode = .Normal
+        state.focus = .Proc
+        tap(mut state, opener)
+        if state.mode is .Filter { type_text(mut state, "al") }
+        if state.mode is .Picker { tap(mut state, terminal.KEY_DOWN) }
+        if state.mode is .Help { tap(mut state, terminal.KEY_DOWN) }
+        bound_scroll(mut state, 80, 24)
+        let before = painted(state, "xterm", "", .None, 80, 24)
+        let mode = mode_name(state.mode)
+        // Behind the prompt no key applies or cancels, and nothing of the mode is painted.
+        for code in [terminal.KEY_ENTER, terminal.KEY_ESCAPE, terminal.KEY_DOWN, 'x'] {
+            let _ = handle(mut state, .Key { code, mods: 0, kind: terminal.KEY_PRESS }, table_rows(79, 24))
+        }
+        paste(mut state, b"zz", table_rows(79, 24))
+        settle(mut state, table_rows(79, 24))
+        bound_scroll(mut state, 79, 24)
+        let small = painted(state, "xterm", "", .None, 79, 24)
+        assert small.contains("Resize") && !small.contains("╭") && !small.contains("keys & metrics") && !small.contains("interface ·")
+        assert mode_name(state.mode) == mode
+        assert painted(state, "xterm", "", .None, 80, 24) == before
+        tap(mut state, terminal.KEY_ESCAPE)
+    }
+}
+
+test "sixteen colours use the ANSI palette, on a black ground" {
+    let state = fixture()
+    let plain = painted(state, "xterm", "", .None, 120, 40)
+    state.basic = true
+    assert painted(state, "xterm", "", .None, 120, 40) == plain
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+    draw(mut screen.grid, state)
+    for row in 0..screen.grid.rows {
+        for col in 0..screen.grid.cols {
+            let style = terminal.cell_style(screen.grid, col, row)
+            assert !(style.fg is .Rgb) && !(style.bg is .Rgb)
+        }
+    }
+    let black = terminal.pack_color(terminal.ansi(0))
+    assert terminal.pack_color(terminal.cell_style(screen.grid, 0, 1).bg) == black
+    // The selected row keeps a fill of its own.
+    let .Some(at) = layout(120, 40) else { assert false; return }
+    assert terminal.pack_color(terminal.cell_style(screen.grid, at.proc.x + 2, at.proc.y + 4).bg) != black
 }

@@ -33,6 +33,8 @@ pub struct State {
     pub draft: Option<NicId> = .None, pub row: u64 = 0,
     pub rebase: bool = false, pub clock: str = "",
     pub hw: Hardware = Hardware {},
+    // The terminal has only the 16 ANSI colours.
+    pub basic: bool = false,
     // Read once, on the first refresh.
     pub users: Option<Map<u64, str>> = .None
 }
@@ -370,6 +372,8 @@ pub fn main() -> u8 {
             if unread(state) { inspect(mut state) }
             settle(mut state, table_rows(screen.grid.cols, screen.grid.rows))
             bound_scroll(mut state, screen.grid.cols, screen.grid.rows)
+            // Replies from the terminal can raise the depth after startup.
+            state.basic = screen.caps.color is .C16
             draw(mut screen.grid, state)
             revision += 1
             let bytes = screen.present(revision)
