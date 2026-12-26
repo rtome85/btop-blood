@@ -582,7 +582,9 @@ recaptured. The remaining differences from the `.pen` frame are listed in
 `docs/classic-plus/validation.md` (local) and await review.
 
 Tasks 16–18G merged into `main` in
-[PR #8](https://github.com/rtome85/btop-blood/pull/8).
+[PR #8](https://github.com/rtome85/btop-blood/pull/8). Review
+follow-ups merged in [PR #9](https://github.com/rtome85/btop-blood/pull/9); `make test`
+(118 Blood tests, PTY smoke) and `make check` passed before that merge.
 
 ## Task 19: Runtime regression path
 
