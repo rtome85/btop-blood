@@ -313,7 +313,9 @@ test "the GPU strip and its source states are on screen at every supported size"
         let out = rendered(state, size.0, size.1)
         assert out.contains("GPU 100.0%") && out.contains("105.0°C") && out.contains("AMD GPU 0000:65:00.0")
     }
+    // Help scrolls at this size and the source lines are last.
     state.mode = .Help
+    state.scroll = 100
     assert rendered(state, 80, 24).contains("GPU: busy ok · VRAM ok · temp ok")
 }
 
@@ -438,6 +440,8 @@ test "the CPU sensor line keeps its units at every supported size" {
         assert out.contains("GHz") && out.contains("Tctl 105.0°C") && out.contains("SoC 100.0")
         assert out.contains("100.0 W") || out.contains("100.0W")
     }
+    // Help scrolls at this size and the source lines are last.
     state.mode = .Help
+    state.scroll = 100
     assert rendered(state, 80, 24).contains("CPU: clocks 16/16 · Tctl ok · SoC power ok")
 }

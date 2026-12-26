@@ -82,16 +82,23 @@ test "keys pause sort scroll help and quit, ignoring key releases" {
     let state = fixture()
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
     screen.keys_from_start()
-    let _ = handle(mut state, screen.read_event_at(b" m?jq", 1), 7)
+    let _ = handle(mut state, screen.read_event_at(b" m?j?q", 1), 7)
     assert state.paused
     let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
     assert state.sort == 1
     let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
     assert state.mode is .Help
+    // Inside help, j scrolls it and ? closes it.
     let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
-    assert state.offset == 0
+    assert state.offset == 0 && state.scroll == 1 && state.selected.is_none()
+    let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
+    assert state.mode is .Normal
+    let _ = handle(mut state, .Key { code: '?', mods: 0, kind: terminal.KEY_PRESS }, 7)
+    assert !handle(mut state, .Key { code: 'q', mods: 0, kind: terminal.KEY_PRESS }, 7)
+    let _ = handle(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, 7)
     assert handle(mut state, screen.read_event_at(b"", 1), 7)
     assert !handle(mut state, .Key { code: 'q', mods: 0, kind: terminal.KEY_RELEASE }, 7)
+    state.mode = .Help
     draw(mut screen.grid, state)
     assert grid_text(screen.grid).contains("keys & metrics")
 }
@@ -759,7 +766,7 @@ priv fn inspected() -> State {
     move state
 }
 
-priv fn popup(state: State) -> str {
+priv fn popup_text(state: State) -> str {
     let out: str = ""
     for line in inspector_lines(state, 72) { out.push("$line\n") }
     move out
@@ -774,7 +781,7 @@ test "Enter inspects the highlighted process and reads its command line" {
         assert state.mode is .Inspect && unread(state)
         inspect(mut state)
         assert !unread(state)
-        let out = popup(state)
+        let out = popup_text(state)
         for part in ["PID      42", "Parent   7", "Program  worker", "Owner    me (UID 1000)", "State    S", "CPU      25.0%", "Memory   16.0 KiB", "Threads  3", "Running  1d 1h 1m 1s", "worker --name a b ", "end"] {
             assert out.contains(part)
         }
@@ -797,24 +804,24 @@ test "empty, unreadable, oversized and non-UTF-8 command lines are distinct and 
         let state = inspected()
         tap(mut state, terminal.KEY_ENTER)
         inspect(mut state)
-        assert popup(state).contains("Command line\nunavailable\n")
+        assert popup_text(state).contains("Command line\nunavailable\n")
         std.sys.write_text("/proc/42/cmdline", "")?
         inspect(mut state)
-        assert popup(state).contains("Command line\n(none)\n")
+        assert popup_text(state).contains("Command line\n(none)\n")
         std.sys.Fs.write("/proc/42/cmdline", [97, 0, 255, 0])?
         inspect(mut state)
-        assert popup(state).contains("Command line\na ")
+        assert popup_text(state).contains("Command line\na ")
         let long: str = ""
         for _ in 0..1025 { long.push("abcdefgh") }
         std.sys.write_text("/proc/42/cmdline", long)?
         inspect(mut state)
-        let out = popup(state)
+        let out = popup_text(state)
         assert out.contains("[truncated at 8 KiB]")
         // 8192 bytes in lines of 72 cells.
         assert inspector_lines(state, 72).len() == 11 + 114 + 1
         std.sys.write_text("/proc/42/cmdline", long[0..8192])?
         inspect(mut state)
-        assert !popup(state).contains("truncated")
+        assert !popup_text(state).contains("truncated")
     }
 }
 
@@ -829,11 +836,11 @@ test "an exited or reused PID shows Process exited and is never retargeted" {
         std.sys.write_text("/proc/42/cmdline", "replacement\0")?
         state.data.procs = [proc_row(42, 999, "intruder", .Some(0), 0)]
         inspect(mut state)
-        let out = popup(state)
+        let out = popup_text(state)
         assert out.contains("Process exited") && out.contains("Program  worker") && !out.contains("replacement") && !out.contains("intruder")
         live(42, 500)?
         inspect(mut state)
-        assert popup(state).contains("Process exited")
+        assert popup_text(state).contains("Process exited")
     }
 }
 
@@ -856,7 +863,7 @@ test "opening while paused reads the command but keeps the frozen values" {
         state.paused = true
         tap(mut state, terminal.KEY_ENTER)
         inspect(mut state)
-        let out = popup(state)
+        let out = popup_text(state)
         assert out.contains("frozen") && out.contains("CPU      25.0%") && state.paused && state.history.len() == 3
         let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
         draw(mut screen.grid, state)
@@ -895,4 +902,109 @@ test "Enter with no matching row does nothing" {
     state.query = "zz"
     tap(mut state, terminal.KEY_ENTER)
     assert state.mode is .Normal && state.detail.is_none()
+}
+
+priv fn mode_name(mode: Mode) -> str {
+    match mode { .Normal => "normal", .Help => "help", .Picker => "picker", .Filter => "filter", .Inspect => "inspect" }
+}
+
+priv fn pane(focus: Pane) -> u64 { match focus { .Cpu => 1, .Mem => 2, .Net => 3, .Proc => 4 } }
+
+test "each mode opens from normal, ignores other commands and closes to a known focus" {
+    // Open key, resulting mode, focus while open and after Esc (starting on the cpu pane).
+    let opens: Vec<(u32, str, u64)> = [('/', "filter", 4), ('i', "picker", 3), ('?', "help", 1)]
+    for row in opens {
+        let state = browser()
+        tap(mut state, '1')
+        tap(mut state, row.0)
+        assert mode_name(state.mode) == row.1 && pane(state.focus) == row.2
+        for key in ["q", " ", "i", "/", "m", "3"] {
+            if row.1 == "help" { assert key != "?" }
+            type_text(mut state, key)
+            assert mode_name(state.mode) == row.1
+        }
+        assert !state.paused && state.sort == 0 && pane(state.focus) == row.2 && state.selected.is_none()
+        assert handle(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, 7)
+        // Behind the resize prompt the mode is kept; releases never act.
+        let _ = handle(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, 0)
+        let _ = handle(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_RELEASE }, 7)
+        assert mode_name(state.mode) == row.1
+        tap(mut state, terminal.KEY_ESCAPE)
+        assert state.mode is .Normal && pane(state.focus) == row.2
+    }
+}
+
+test "rows move and open only with process focus" {
+    let state = browser()
+    for key in "123".chars() {
+        tap(mut state, key)
+        tap(mut state, 'j')
+        tap(mut state, terminal.KEY_DOWN)
+        tap(mut state, terminal.KEY_ENTER)
+        assert state.selected.is_none() && state.mode is .Normal
+    }
+    tap(mut state, '4')
+    tap(mut state, 'j')
+    assert chosen(state) == 2
+    for key in "cmn/".chars() {
+        state.mode = .Normal
+        tap(mut state, '2')
+        tap(mut state, key)
+        assert state.focus is .Proc
+    }
+}
+
+test "filter, select, inspect and close restore the pane, query and selection" {
+    let state = browser()
+    tap(mut state, '1')
+    tap(mut state, '/')
+    type_text(mut state, "al")
+    tap(mut state, terminal.KEY_ENTER)
+    tap(mut state, 'j')
+    tap(mut state, terminal.KEY_ENTER)
+    assert state.mode is .Inspect
+    tap(mut state, terminal.KEY_ESCAPE)
+    assert state.mode is .Normal && state.focus is .Proc && state.query == "al" && chosen(state) == 3 && state.rank == 1
+    // Only now, with nothing open, does Esc clear the filter.
+    tap(mut state, terminal.KEY_ESCAPE)
+    assert state.query == "" && chosen(state) == 3
+}
+
+test "nothing opens behind the resize prompt" {
+    let state = browser()
+    state.query = "al"
+    let codes: Vec<u32> = ['?', 'i', '/', terminal.KEY_ENTER, terminal.KEY_ESCAPE]
+    for code in codes {
+        let _ = handle(mut state, .Key { code, mods: 0, kind: terminal.KEY_PRESS }, 0)
+        assert state.mode is .Normal && state.query == "al"
+    }
+}
+
+test "focus, footer and help show the real commands at full and minimum sizes" {
+    let state = fixture()
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 80, 24)
+    draw(mut screen.grid, state)
+    let normal = grid_text(screen.grid)
+    for part in ["1 cpu", "2 memory", "3 network", "4 processes · 1 · cpu ↓ · flat", "q quit  / filter  ? help  ↑↓ select  Enter inspect", "╔"] {
+        assert normal.contains(part)
+    }
+    state.focus = .Net
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("? help  i interface")
+    state.mode = .Help
+    draw(mut screen.grid, state)
+    let top = grid_text(screen.grid)
+    assert top.contains("1 2 3 4       Focus") && top.contains("Esc/? close") && top.contains("lines 1-18 of")
+    for _ in 0..100 {
+        tap(mut state, 'j')
+        bound_scroll(mut state, 80, 24)
+    }
+    assert state.scroll == help_lines(state).len() - 18
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("GPU: no AMD device found.")
+    screen.fit(120, 40)
+    bound_scroll(mut state, 120, 40)
+    draw(mut screen.grid, state)
+    let full = grid_text(screen.grid)
+    assert state.scroll == 0 && full.contains("q / Ctrl-C") && full.contains("No process control.") && !full.contains("lines 1-")
 }
