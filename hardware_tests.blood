@@ -316,3 +316,128 @@ test "the GPU strip and its source states are on screen at every supported size"
     state.mode = .Help
     assert rendered(state, 80, 24).contains("GPU: busy ok · VRAM ok · temp ok")
 }
+
+priv fn cpu_clock(id: u64, file: str, khz: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "/sys/devices/system/cpu/cpu$id/cpufreq"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/$file", "$khz\n")?
+}
+
+priv fn online(list: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/sys/devices/system/cpu")?
+    std.sys.write_text("/sys/devices/system/cpu/online", "$list\n")?
+}
+
+priv fn sensor(hwmon: str, name: str, channel: u64, label: str, value: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "/sys/class/hwmon/$hwmon"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/name", "$name\n")?
+    std.sys.write_text("$dir/temp${channel}_label", "$label\n")?
+    std.sys.write_text("$dir/temp${channel}_input", "$value\n")?
+}
+
+test "the online CPU list parses ranges and rejects anything else" {
+    assert cpu_list("0-2,5").len() == 4 && cpu_list("0-2,5")[3] == 5
+    assert cpu_list("0").len() == 1
+    for text in ["", "2-1", "a", "0-1-2", "0,,1", "0-99999999"] { assert cpu_list(text).is_empty() }
+}
+
+test "clocks average once per online CPU, preferring the measured file" {
+    provide { std.sys.MemFs, Libc } {
+        online("0-2")?
+        cpu_clock(0, "cpuinfo_cur_freq", "3200000")?
+        cpu_clock(0, "scaling_cur_freq", "9000000")?
+        cpu_clock(1, "cpuinfo_cur_freq", "3200000")?
+        // Offline, so it does not count.
+        cpu_clock(3, "cpuinfo_cur_freq", "1")?
+        let .Some(measured) = collect(Hardware {}, SECOND, false).frequency else { assert false; return }
+        assert measured.hz == 3200000000 && measured.readable == 2 && measured.online == 3 && !measured.estimated
+        assert cpu_line(Hardware { frequency: .Some(measured) }, 60).starts_with("3.20 GHz")
+
+        cpu_clock(2, "scaling_cur_freq", "800000")?
+        cpu_clock(1, "cpuinfo_cur_freq", "0")?
+        cpu_clock(1, "scaling_cur_freq", "bad")?
+        let .Some(partial) = collect(Hardware {}, SECOND, false).frequency else { assert false; return }
+        assert partial.hz == 2000000000 && partial.readable == 2 && partial.estimated
+        assert cpu_line(Hardware { frequency: .Some(partial) }, 60).starts_with("~2.00 GHz")
+
+        online("7")?
+        assert collect(Hardware {}, SECOND, false).frequency.is_none()
+    }
+}
+
+test "k10temp prefers Tdie, names Tctl, and ignores other chips" {
+    provide { std.sys.MemFs, Libc } {
+        sensor("hwmon0", "nvme", 1, "Tdie", "90000")?
+        assert collect(Hardware {}, SECOND, false).cpu_temp.is_none()
+        sensor("hwmon3", "k10temp", 1, "Tctl", "46000")?
+        let control = collect(Hardware {}, SECOND, false)
+        assert cpu_line(control, 60).contains("Tctl 46.0°C")
+        sensor("hwmon3", "k10temp", 2, "Tdie", "36000")?
+        assert cpu_line(collect(Hardware {}, SECOND, false), 60).contains("Tdie 36.0°C")
+    }
+}
+
+test "faulted, invalid and renumbered CPU sensors never read as a value" {
+    provide { std.sys.MemFs, Libc } {
+        sensor("hwmon3", "k10temp", 1, "Tctl", "hot")?
+        let .Some(bad) = collect(Hardware {}, SECOND, false).cpu_temp else { assert false; return }
+        assert bad.value is .Invalid
+        std.sys.write_text("/sys/class/hwmon/hwmon3/temp1_fault", "1\n")?
+        let first = collect(Hardware {}, SECOND, false)
+        let .Some(faulted) = first.cpu_temp else { assert false; return }
+        assert faulted.value is .Faulted
+        std.sys.write_text("/sys/class/hwmon/hwmon3/temp1_fault", "0\n")?
+        std.sys.write_text("/sys/class/hwmon/hwmon3/temp1_input", "46000\n")?
+
+        // The number now belongs to another chip, which has inputs of its own.
+        std.sys.write_text("/sys/class/hwmon/hwmon3/name", "nvme\n")?
+        let .Some(gone) = collect(first, 2 * SECOND, false).cpu_temp else { assert false; return }
+        assert gone.value is .Missing
+        sensor("hwmon5", "k10temp", 1, "Tctl", "47000")?
+        let .Some(back) = collect(first, 7 * SECOND, false).cpu_temp else { assert false; return }
+        assert back.hwmon == "/sys/class/hwmon/hwmon5" && value(back.value) == 47000
+    }
+}
+
+test "SoC power comes from APUs only, averaged where possible" {
+    provide { std.sys.MemFs, Libc } {
+        card("card0", "0000:65:00.0", "amdgpu", "1")?
+        readings("card0", "hwmon0", "1", "30000")?
+        let dir = "/sys/class/drm/card0/device/hwmon/hwmon0"
+        std.sys.write_text("$dir/power1_average", "18600000\n")?
+        std.sys.write_text("$dir/power1_input", "24000000\n")?
+        // No northbridge rail: a discrete card, whose power says nothing about the CPU.
+        let discrete = collect(Hardware {}, SECOND, false)
+        assert cpu_line(discrete, 60).contains("power N/A")
+
+        std.sys.write_text("$dir/in1_label", "vddnb\n")?
+        let apu = collect(Hardware {}, SECOND, false)
+        let .Some(averaged) = apu.gpu else { assert false; return }
+        assert value(averaged.soc) == 18600000 && averaged.soc_average
+        assert cpu_line(apu, 60).contains("SoC 18.6 W")
+
+        std.sys.Fs.remove("$dir/power1_average")?
+        let .Some(instant) = collect(Hardware {}, SECOND, false).gpu else { assert false; return }
+        assert value(instant.soc) == 24000000 && !instant.soc_average
+
+        std.sys.write_text("$dir/power1_input", "-1\n")?
+        let bad = collect(Hardware {}, SECOND, false)
+        assert cpu_line(bad, 60).contains("SoC N/A")
+    }
+}
+
+test "the CPU sensor line keeps its units at every supported size" {
+    let state = measured()
+    state.hw.frequency = .Some(Frequency { hz: 4790000000, readable: 16, online: 16, estimated: true })
+    state.hw.cpu_temp = .Some(CpuTemp { hwmon: "h", device: "d", channel: 1, label: "Tctl", value: .Value(105000) })
+    state.hw.gpu = .Some(Gpu { card: "card1", slot: "s", name: "g", soc: .Value(100000000) })
+    let sizes: Vec<(u16, u16)> = [(80, 24), (100, 30), (120, 40), (144, 44)]
+    for size in sizes {
+        let out = rendered(state, size.0, size.1)
+        assert out.contains("GHz") && out.contains("Tctl 105.0°C") && out.contains("SoC 100.0")
+        assert out.contains("100.0 W") || out.contains("100.0W")
+    }
+    state.mode = .Help
+    assert rendered(state, 80, 24).contains("CPU: clocks 16/16 · Tctl ok · SoC power ok")
+}

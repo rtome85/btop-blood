@@ -1,13 +1,13 @@
 # btop / blood
 
 A btop-inspired, read-only Linux system monitor written in Blood. Live CPU
-history and per-core meters, AMD GPU readings, memory and swap, the root
+history and per-core meters, AMD CPU sensors and GPU readings, memory and swap, the root
 filesystem, one network interface, and a scrollable process table, with a dark palette and rounded panels.
 
 The next version, `Classic+`, is being built in steps
 ([progress](docs/tasks/todo.md)). Core measurements, interface selection, the root
-filesystem and the AMD GPU are done; the layout is still the initial one, and the
-remaining controls and sensors shown in the Pen designs below are not implemented
+filesystem, the AMD GPU and CPU sensors are done; the layout is still the initial one, and the
+remaining controls shown in the Pen designs below are not implemented
 yet.
 
 ## Run
@@ -75,6 +75,10 @@ restores terminal settings on quit and termination signals.
   block device behind `/` (the mapper device for an encrypted root, the sole
   member for btrfs). Overlay, tmpfs, network and multi-device roots show
   `I/O N/A`. Windows under 29 rows omit both.
+- CPU clock is the mean of the online CPUs' CPUFreq readings; `~` marks one that
+  includes the governor's requested frequency. Temperature is `k10temp`, labelled
+  `Tdie` or `Tctl` as the driver reports it. Power is shown only on an APU, as
+  `SoC`, because it covers the CPU and GPU together; there is no CPU-only figure.
 - The GPU is one `amdgpu` device: the boot display, else the lowest PCI address.
   VRAM is the driver's reported figure, without shared (GTT) memory. Anything
   unreadable shows `N/A`; `?` says why. Other vendors are not read.
@@ -138,13 +142,12 @@ on the btop reference. [Compare them in the PDF](design-previews/comparison.pdf)
 | Signal | Larger history graphs, hardware rail, top-process summary | [PNG](design-previews/signal.png) |
 | Process Lab | Process workspace with a selected-process inspector | [PNG](design-previews/process-lab.png) |
 
-These are static concepts with illustrative telemetry. CPU temperature,
-frequency and power, filtering, row selection, tree mode, and the inspector shown in the
+These are static concepts with illustrative telemetry. Filtering, row selection, tree mode, and the inspector shown in the
 designs are future work. The executable currently supports the keys documented
 above, and no design direction has been implemented yet.
 
 ## Limitations
 
-This version omits CPU sensors, other disks and GPUs, filtering, and process
+This version omits other disks and GPUs, filtering, and process
 control.
 Blood is pre-alpha; compiler compatibility may change before 1.0.

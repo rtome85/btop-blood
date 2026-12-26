@@ -26,25 +26,40 @@ pub struct Unattributed { pub reason: str }
 @derive(Copy)
 pub enum Gauge { Value(i64), Missing, Denied, Invalid, Faulted }
 
+// Mean of the online CPUs' CPUFreq readings. `estimated` means at least one is the frequency
+// the governor asked for rather than a measured one.
+@derive(Copy)
+pub struct Frequency { pub hz: u64, pub readable: u64, pub online: u64, pub estimated: bool }
+
+// The k10temp channel on screen. `device` is the path it was found on, so a renumbered hwmon
+// directory cannot supply another device's value; `label` is Tdie or Tctl.
+pub struct CpuTemp {
+    pub hwmon: str, pub device: str, pub channel: u64, pub label: str, pub value: Gauge = .Missing
+}
+
 // The one AMDGPU device on screen. `slot` is its PCI address, which survives the card and
-// hwmon numbers changing. `busy` is in tenths of a percent, VRAM in bytes and `temp` in
-// millidegrees Celsius.
+// hwmon numbers changing. `busy` is in tenths of a percent, VRAM in bytes, `temp` in
+// millidegrees Celsius and `soc` in microwatts. `soc` is read on APUs only, where it covers
+// the CPU as well; `soc_average` tells an averaged reading from an instantaneous one.
 pub struct Gpu {
     pub card: str, pub slot: str, pub name: str, pub hwmon: str = "", pub boot: bool = false,
     pub busy: Gauge = .Missing, pub vram_used: Gauge = .Missing,
-    pub vram_total: Gauge = .Missing, pub temp: Gauge = .Missing
+    pub vram_total: Gauge = .Missing, pub temp: Gauge = .Missing,
+    pub soc: Gauge = .Missing, pub soc_average: bool = false
 }
 
 // Everything optional about the machine, prepared for drawing. Absent means unavailable.
 pub struct Hardware {
     pub root: Option<Capacity> = .None, pub io: RootIo = RootIo {},
-    pub gpu: Option<Gpu> = .None, pub scanned_at: Option<u64> = .None
+    pub gpu: Option<Gpu> = .None, pub frequency: Option<Frequency> = .None,
+    pub cpu_temp: Option<CpuTemp> = .None, pub scanned_at: Option<u64> = .None
 }
 
 priv const MOUNT_LIMIT: u64 = 1048576
 priv const DEVICE_LIMIT: u64 = 4096
 priv const REDISCOVER: u64 = 5000000000
 priv const CARD_LIMIT: u64 = 64
+priv const CPU_LIMIT: u64 = 4096
 
 priv fn bytes(blocks: u64, size: u64) -> Option<u64> {
     if size != 0 && blocks > std.u64.MAX / size { .None } else { .Some(blocks * size) }
@@ -248,6 +263,108 @@ priv fn trimmed(path: str) -> str needs { std.sys.Fs } {
     value.trim().clone()
 }
 
+// Degrees from a hwmon channel. Outside absolute zero to 1000°C is not a temperature.
+priv fn temperature(hwmon: str, channel: u64) -> Gauge needs { std.sys.Fs } {
+    if trimmed("$hwmon/temp${channel}_fault") == "1" { return .Faulted }
+    let reading = gauge("$hwmon/temp${channel}_input")
+    if reading is .Value(t) { if t < -273150 || t > 1000000 { return .Invalid } }
+    reading
+}
+
+// Microwatts; above 10 kW is not a package power.
+priv fn power(path: str) -> Gauge needs { std.sys.Fs } {
+    let reading = gauge(path)
+    if reading is .Value(micro) { if micro < 0 || micro > 10000000000 { return .Invalid } }
+    reading
+}
+
+// The kernel's CPU list, such as `0-7,9`. Anything unexpected gives an empty list.
+pub fn cpu_list(text: str) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for part in text.split(",") {
+        let ends = part.split("-")
+        if ends.len() > 2 { return [] }
+        let first: Option<u64> = try std.num.parse_u64(ends[0])
+        let last: Option<u64> = try std.num.parse_u64(ends[ends.len() - 1])
+        let .Some(from) = first else { return [] }
+        let .Some(to) = last else { return [] }
+        if to < from || to >= CPU_LIMIT || ids.len() + (to - from) >= CPU_LIMIT { return [] }
+        for id in from..=to { ids.push(id) }
+    }
+    move ids
+}
+
+// A positive frequency in kHz, below 100 GHz.
+priv fn kilohertz(path: str) -> Option<u64> needs { std.sys.Fs } {
+    let .Value(khz) = gauge(path) else { return .None }
+    if khz <= 0 || khz > 100000000 { return .None }
+    .Some(khz.to_u64())
+}
+
+priv fn frequency() -> Option<Frequency> needs { std.sys.Fs } {
+    let ids = cpu_list(trimmed("/sys/devices/system/cpu/online"))
+    let total: u64 = 0
+    let readable: u64 = 0
+    let estimated = false
+    for id in ids {
+        let root = "/sys/devices/system/cpu/cpu$id/cpufreq"
+        if kilohertz("$root/cpuinfo_cur_freq") is .Some(khz) {
+            total += khz
+            readable += 1
+        } else if kilohertz("$root/scaling_cur_freq") is .Some(khz) {
+            total += khz
+            readable += 1
+            estimated = true
+        }
+    }
+    if readable == 0 { return .None }
+    .Some(Frequency { hz: total * 1000 / readable, readable, online: ids.len(), estimated })
+}
+
+priv fn device_path(hwmon: str) -> str needs { std.sys.Fs } {
+    let target: Option<str> = try std.sys.Fs.resolve("$hwmon/device")
+    target ?? ""
+}
+
+// Tdie where the driver labels one, else Tctl. Unlabelled channels are not identified.
+priv fn cpu_channel(hwmon: str) -> Option<(u64, str)> needs { std.sys.Fs } {
+    let control: Option<u64> = .None
+    for channel in 1..=16 {
+        let label = trimmed("$hwmon/temp${channel}_label")
+        if label == "Tdie" { return .Some((channel, move label)) }
+        if label == "Tctl" { control = .Some(channel) }
+    }
+    let .Some(channel) = control else { return .None }
+    .Some((channel, "Tctl"))
+}
+
+// The k10temp device with the lowest path.
+priv fn find_cpu_temp() -> Option<CpuTemp> needs { std.sys.Fs } {
+    let found: Option<CpuTemp> = .None
+    for entry in members("/sys/class/hwmon") {
+        let hwmon = "/sys/class/hwmon/$entry"
+        if trimmed("$hwmon/name") != "k10temp" { continue }
+        let .Some(channel) = cpu_channel(hwmon) else { continue }
+        let device = device_path(hwmon)
+        let lower = if found is .Some(best) { device.cmp(best.device) is .Less } else { true }
+        if lower {
+            found = .Some(CpuTemp { hwmon: move hwmon, device: move device, channel: channel.0, label: channel.1.clone() })
+        }
+    }
+    move found
+}
+
+priv fn read_cpu_temp(known: CpuTemp) -> CpuTemp needs { std.sys.Fs } {
+    let temp = CpuTemp {
+        hwmon: known.hwmon.clone(), device: known.device.clone(), channel: known.channel,
+        label: known.label.clone()
+    }
+    // The directory number may now belong to another device, or to none.
+    if trimmed("${temp.hwmon}/name") != "k10temp" || device_path(temp.hwmon) != temp.device { return move temp }
+    temp.value = temperature(temp.hwmon, temp.channel)
+    move temp
+}
+
 // The PCI address of the card, if the amdgpu driver owns it.
 priv fn amd_slot(card: str) -> Option<str> needs { std.sys.Fs } {
     let text: Option<str> = try read_bounded("/sys/class/drm/$card/device/uevent", DEVICE_LIMIT)
@@ -332,9 +449,16 @@ priv fn read_gpu(known: Gpu) -> Gpu needs { std.sys.Fs } {
         }
     }
     if gpu.hwmon != "" {
-        gpu.temp = if trimmed("${gpu.hwmon}/temp1_fault") == "1" { .Faulted } else { gauge("${gpu.hwmon}/temp1_input") }
-        // Outside absolute zero to 1000°C is not a temperature.
-        if gpu.temp is .Value(t) { if t < -273150 || t > 1000000 { gpu.temp = .Invalid } }
+        gpu.temp = temperature(gpu.hwmon, 1)
+        // Only APUs have a northbridge voltage rail; a discrete card's power is not the CPU's.
+        if trimmed("${gpu.hwmon}/in1_label") == "vddnb" {
+            gpu.soc = power("${gpu.hwmon}/power1_average")
+            gpu.soc_average = gpu.soc is .Value(_)
+            if !gpu.soc_average {
+                let instant = power("${gpu.hwmon}/power1_input")
+                if instant is .Value(_) || gpu.soc is .Missing { gpu.soc = instant }
+            }
+        }
     }
     move gpu
 }
@@ -347,8 +471,11 @@ pub fn collect(prior: Hardware, now: u64, rebase: bool) -> Hardware needs { std.
         prior.gpu.clone()
     }
     let gpu: Option<Gpu> = if found is .Some(known) { .Some(read_gpu(known)) } else { .None }
+    let sensor: Option<CpuTemp> = if due { find_cpu_temp() } else { prior.cpu_temp.clone() }
+    let cpu_temp: Option<CpuTemp> = if sensor is .Some(known) { .Some(read_cpu_temp(known)) } else { .None }
     Hardware {
         root: root_capacity(), io: root_io(prior.io, now, rebase),
-        gpu: move gpu, scanned_at: if due { .Some(now) } else { prior.scanned_at }
+        gpu: move gpu, frequency: frequency(), cpu_temp: move cpu_temp,
+        scanned_at: if due { .Some(now) } else { prior.scanned_at }
     }
 }

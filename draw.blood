@@ -123,6 +123,48 @@ pub fn gpu_line(gpu: Option<Gpu>, width: u64) -> str {
     "GPU $busy ${if short == "N/A" { "VRAM N/A" } else { short }} $temp"
 }
 
+priv fn hertz(frequency: Option<Frequency>) -> str {
+    let .Some(found) = frequency else { return "freq N/A" }
+    let hundredths = found.hz / 10000000
+    let mark = if found.estimated { "~" } else { "" }
+    "$mark${hundredths / 100}.${hundredths % 100 / 10}${hundredths % 10} GHz"
+}
+
+priv fn cpu_degrees(temp: Option<CpuTemp>) -> str {
+    let .Some(found) = temp else { return "temp N/A" }
+    "${found.label} ${degrees(found.value)}"
+}
+
+// Watts for the whole SoC; there is no CPU-only source.
+priv fn soc_power(gpu: Option<Gpu>) -> str {
+    let .Some(found) = gpu else { return "power N/A" }
+    match found.soc {
+        .Value(micro) => {
+            let tenths = micro / 100000
+            "SoC ${tenths / 10}.${tenths % 10} W"
+        }
+        .Missing => "power N/A",
+        _ => "SoC N/A"
+    }
+}
+
+// Clock, temperature and power, tightened to fit so no unit is cut off.
+pub fn cpu_line(hw: Hardware, width: u64) -> str {
+    let clock = hertz(hw.frequency)
+    let temp = cpu_degrees(hw.cpu_temp)
+    let watts = soc_power(hw.gpu)
+    let long = "$clock  $temp  $watts"
+    if std.text.str_width(long) <= width { return move long }
+    "${clock.replace(" GHz", "GHz")} $temp ${watts.replace(" W", "W")}"
+}
+
+priv fn cpu_sources(hw: Hardware) -> str {
+    let clock = if hw.frequency is .Some(found) { "${found.readable}/${found.online}" } else { "none" }
+    let temp = if hw.cpu_temp is .Some(found) { "${found.label} ${source(found.value)}" } else { "no k10temp" }
+    let soc = if hw.gpu is .Some(gpu) { source(gpu.soc) } else { "missing" }
+    "CPU: clocks $clock · $temp · SoC power $soc"
+}
+
 priv fn source(reading: Gauge) -> str {
     match reading {
         .Value(_) => "ok",
@@ -146,9 +188,10 @@ priv fn cpu_panel(mut g: terminal.Grid, s: State, h: u64) {
     let device = if s.hw.gpu is .Some(gpu) { " · ${gpu.name}" } else { "" }
     panel(mut g, 1, 2, w - 2, h, "cpu · ${delta(s.data.cpus.len(), 1)} logical${stale(s.data.cpu_stale)}$device", CYAN)
     text(mut g, 4, 3, split - 7, s.model, INK)
-    text(mut g, 4, 4, split - 7, gpu_line(s.hw.gpu, split - 7), PURPLE)
-    text(mut g, 4, 5, split - 8, "TOTAL  ${reading(usage)}", CYAN)
-    meter(mut g, 4, 6, split - 8, usage ?? 0, CYAN)
+    text(mut g, 4, 4, split - 7, cpu_line(s.hw, split - 7), INK)
+    text(mut g, 4, 5, split - 7, gpu_line(s.hw.gpu, split - 7), PURPLE)
+    text(mut g, 4, 6, 14, "TOTAL  ${reading(usage)}", CYAN)
+    meter(mut g, 19, 6, split - 23, usage ?? 0, CYAN)
     graph(mut g, 4, 7, split - 8, h - 6, s.history)
     let cores = delta(s.data.cpus.len(), 1)
     let visible = std.num.min(cores, (h - 3) * 2)
@@ -327,11 +370,12 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     if s.mode is .Picker { picker(mut g, s) }
     if s.mode is .Help {
         let x = (g.cols - 62) / 2
-        let y0 = (g.rows - 14) / 2
-        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 14), pen(INK))
-        panel(mut g, x, y0, 62, 14, "keys & metrics", CYAN)
-        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Scroll the process list", "i             Choose the network interface", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "Read-only Linux /proc monitor. No process control."]
+        let y0 = (g.rows - 16) / 2
+        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 16), pen(INK))
+        panel(mut g, x, y0, 62, 16, "keys & metrics", CYAN)
+        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Scroll the process list", "i             Choose the network interface", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "~ marks a requested clock. SoC power includes the CPU.", "Read-only Linux /proc monitor. No process control."]
         for i in 0..lines.len() { text(mut g, x + 2, y0 + 1 + i, 58, lines[i], if i < 6 { INK } else { MUTED }) }
-        text(mut g, x + 2, y0 + 1 + lines.len(), 58, gpu_sources(s.hw.gpu), MUTED)
+        text(mut g, x + 2, y0 + 1 + lines.len(), 58, cpu_sources(s.hw), MUTED)
+        text(mut g, x + 2, y0 + 2 + lines.len(), 58, gpu_sources(s.hw.gpu), MUTED)
     }
 }
