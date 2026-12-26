@@ -44,8 +44,9 @@ restores terminal settings on quit and termination signals.
 | Space | Pause or resume sampling |
 | `c` / `m` / `n` | Sort processes by CPU / resident memory / name |
 | ↑ / ↓, `k` / `j` | Scroll processes |
+| `i` | Choose the network interface: ↑ / ↓, Enter apply, Esc cancel |
 | `?` | Toggle help |
-| Esc | Close help |
+| Esc | Close help or the interface picker |
 
 ## Metrics
 
@@ -67,6 +68,7 @@ restores terminal settings on quit and termination signals.
   interface by name. It is a heuristic, not policy routing, and does not see
   through VPNs. Rates use actual elapsed monotonic time; totals are the
   interface's own counters. Switching interfaces or a counter reset starts again.
+  A manual choice lasts for the session and shows `unavailable` if it goes away.
 - Metrics reflect the available Linux `/proc` namespace. Containers may expose
   host-wide CPU/memory alongside a restricted process list. No data is sent
   anywhere, and the monitor never signals or modifies processes.

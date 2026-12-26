@@ -87,7 +87,7 @@ test "keys pause sort scroll help and quit, ignoring key releases" {
     let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
     assert state.sort == 1
     let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
-    assert state.help
+    assert state.mode is .Help
     let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
     assert state.offset == 0
     assert handle(mut state, screen.read_event_at(b"", 1), 7)

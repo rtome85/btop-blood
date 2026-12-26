@@ -143,3 +143,113 @@ test "link state needs an administratively up interface that is not reported dow
         assert changed.len() == 1 && !(changed[0].up ?? true)
     }
 }
+
+priv fn press(code: u32) -> terminal.Event { .Key { code, mods: 0, kind: terminal.KEY_PRESS } }
+
+priv fn picking() -> State {
+    let state = State {}
+    state.data = snap(SECOND, [nic("eth0", 2, true, 1000), nic("wlan0", 3, false, 500)])
+    state.data.cpus = [Cpu {}]
+    state.data.auto = id("eth0", 2)
+    state.shown = id("eth0", 2)
+    record(mut state.rx_history, SECOND, .Some(10))
+    move state
+}
+
+priv fn keys(mut state: State, codes: Vec<u32>) {
+    for code in codes { let _ = handle(mut state, press(code), 7) }
+}
+
+test "the picker applies a choice with Enter and cancels with Esc" {
+    let state = picking()
+    keys(mut state, ['i', terminal.KEY_DOWN, terminal.KEY_DOWN, terminal.KEY_DOWN])
+    assert state.mode is .Picker && state.row == 2 && name_of(state.draft) == "wlan0"
+    keys(mut state, [terminal.KEY_ESCAPE])
+    assert state.mode is .Normal && state.pinned.is_none() && state.rx_history.len() == 1
+
+    keys(mut state, ['i', terminal.KEY_DOWN, terminal.KEY_DOWN, terminal.KEY_ENTER])
+    assert state.mode is .Normal && name_of(state.pinned) == "wlan0" && name_of(state.shown) == "wlan0"
+    assert state.rx_history.is_empty() && state.data.rx_rate.is_none()
+    keys(mut state, ['i'])
+    assert state.row == 2
+    keys(mut state, [terminal.KEY_UP, terminal.KEY_ESCAPE])
+    assert name_of(state.pinned) == "wlan0"
+}
+
+test "pinning the interface Auto already shows keeps its history" {
+    let state = picking()
+    keys(mut state, ['i', 'j', terminal.KEY_ENTER])
+    assert name_of(state.pinned) == "eth0" && state.rx_history.len() == 1
+    keys(mut state, ['i', 'k', terminal.KEY_ENTER])
+    assert state.pinned.is_none() && state.rx_history.len() == 1
+}
+
+test "background keys do nothing while picking, and Ctrl-C still quits" {
+    let state = picking()
+    keys(mut state, ['i', 'q', ' ', 'm', 'n', '?', 'i'])
+    assert state.mode is .Picker && !state.paused && state.sort == 0 && state.offset == 0
+    assert !handle(mut state, press('q'), 7)
+    assert handle(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, 7)
+}
+
+test "an empty list still offers Auto" {
+    let state = picking()
+    state.data.nics = []
+    state.data.auto = .None
+    keys(mut state, ['i', terminal.KEY_DOWN, terminal.KEY_DOWN])
+    assert state.row == 0 && state.draft.is_none()
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 80, 24)
+    draw(mut screen.grid, state)
+    let out = grid_text(screen.grid)
+    assert out.contains("Auto (active: none)") && out.contains("Esc cancel")
+    keys(mut state, [terminal.KEY_ENTER])
+    assert state.shown.is_none() && state.rx_history.is_empty()
+}
+
+test "a long list scrolls to keep the highlight visible" {
+    let state = picking()
+    for i in 0..30 { state.data.nics.push(nic("veth$i", i + 10, true, 0)) }
+    keys(mut state, ['i'])
+    for _ in 0..40 { keys(mut state, [terminal.KEY_DOWN]) }
+    assert state.row == 32
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 80, 24)
+    draw(mut screen.grid, state)
+    let out = grid_text(screen.grid)
+    assert out.contains("›   veth29") && !out.contains("Auto (active")
+}
+
+test "a removed manual interface stays pinned until Auto is chosen again" {
+    provide { std.sys.MemFs, Pages } {
+        std.sys.Fs.make_dir_all("/proc/net")?
+        std.sys.write_text("/proc/stat", "cpu 1 0 0 1 0 0 0 0\n")?
+        std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
+        device("eth0", 2, "up")?
+        device("wlan0", 3, "up")?
+        std.sys.write_text("/proc/net/route", route4("eth0", "0003", 100))?
+        counters(1000, 5000)?
+        let state = State {}
+        refresh(mut state)?
+        keys(mut state, ['i', terminal.KEY_DOWN, terminal.KEY_DOWN, terminal.KEY_ENTER])
+        counters(2000, 6000)?
+        refresh(mut state)?
+        assert name_of(state.shown) == "wlan0" && state.data.rx_rate.is_some()
+
+        // The highlighted interface disappears with the picker open.
+        keys(mut state, ['i'])
+        std.sys.write_text("/proc/net/dev", row("eth0", 3000, 3000))?
+        refresh(mut state)?
+        assert state.row == 1 && name_of(state.draft) == "eth0"
+        assert name_of(state.pinned) == "wlan0" && name_of(state.shown) == "wlan0"
+        assert state.data.rx_rate.is_none() && state.rx_history.len() == 2
+        keys(mut state, [terminal.KEY_ESCAPE])
+        let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+        draw(mut screen.grid, state)
+        assert grid_text(screen.grid).contains("wlan0 unavailable")
+
+        keys(mut state, ['i', terminal.KEY_UP, terminal.KEY_ENTER])
+        assert state.pinned.is_none() && name_of(state.shown) == "eth0" && state.rx_history.is_empty()
+        counters(4000, 7000)?
+        refresh(mut state)?
+        assert (state.data.rx_rate ?? 0) > 0 && state.rx_history.len() == 1
+    }
+}
