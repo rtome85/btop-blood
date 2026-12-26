@@ -2,7 +2,11 @@ namespace btop
 
 // The one input mode that owns the keyboard.
 @derive(Copy)
-pub enum Mode { Normal, Help, Picker }
+pub enum Mode { Normal, Help, Picker, Filter }
+
+// Where the selection was: the process, its row and the first row on screen.
+@derive(Copy)
+pub struct Place { pub key: Option<(u64, u64)> = .None, pub rank: u64 = 0, pub offset: u64 = 0 }
 
 pub struct State {
     pub data: Snapshot = Snapshot {}, pub history: Vec<Point> = [],
@@ -13,6 +17,10 @@ pub struct State {
     // The process the user moved to as `(pid, start ticks)`, the highlighted row and the first
     // row on screen. Until the user moves, nothing is held and the highlight stays on top.
     pub selected: Option<(u64, u64)> = .None, pub rank: u64 = 0, pub offset: u64 = 0,
+    // The committed process filter and the editor's copy of it. `prior` is the selection, row
+    // and scroll position to return to if the edit is cancelled.
+    pub query: str = "", pub edit: str = "",
+    pub prior: Place = Place {},
     // A manually chosen interface; absent means Auto.
     pub pinned: Option<NicId> = .None,
     // The picker's highlight: `draft` is the interface on `row`, absent on the Auto row.
@@ -50,29 +58,78 @@ priv fn wanted(pinned: Option<NicId>, auto: Option<NicId>) -> Option<NicId> {
     if pinned is .Some(id) { .Some(id.clone()) } else { auto.clone() }
 }
 
-priv fn select(mut state: State, rank: u64) {
-    if state.data.procs.is_empty() {
+// The filter on screen: the editor's copy while it is open.
+pub fn active_query(state: State) -> str {
+    if state.mode is .Filter { state.edit.clone() } else { state.query.clone() }
+}
+
+// `rank` counts matching rows, not all sampled ones.
+priv fn select(mut state: State, list: Vec<u64>, rank: u64) {
+    if list.is_empty() {
         state.selected = .None
         state.rank = 0
         return
     }
-    state.rank = std.num.min(rank, state.data.procs.len() - 1)
-    state.selected = .Some((state.data.procs[state.rank].pid, state.data.procs[state.rank].started))
+    state.rank = std.num.min(rank, list.len() - 1)
+    let row = list[state.rank]
+    state.selected = .Some((state.data.procs[row].pid, state.data.procs[row].started))
 }
 
-// Follows the selected process to its new row. If it is gone, takes whatever now holds its row.
+// Follows the selected process to its new row. If it is gone or filtered out, takes whatever
+// now holds its row.
 priv fn keep_selection(mut state: State) {
     let .Some(key) = state.selected else { state.rank = 0; return }
+    let list = matching(state.data.procs, active_query(state))
     let rank = state.rank
-    for i in 0..state.data.procs.len() {
-        if state.data.procs[i].pid == key.0 && state.data.procs[i].started == key.1 { rank = i; break }
+    for i in 0..list.len() {
+        if state.data.procs[list[i]].pid == key.0 && state.data.procs[list[i]].started == key.1 { rank = i; break }
     }
-    select(mut state, rank)
+    select(mut state, list, rank)
 }
 
 // Scrolls only as far as needed to show the selection; `visible` is zero with no table on screen.
 pub fn settle(mut state: State, visible: u64) {
-    if visible > 0 { state.offset = viewport(state.offset, state.rank, state.data.procs.len(), visible) }
+    if visible > 0 {
+        let count = matching(state.data.procs, active_query(state)).len()
+        state.offset = viewport(state.offset, state.rank, count, visible)
+    }
+}
+
+priv fn open_filter(mut state: State) {
+    state.edit = state.query.clone()
+    state.prior = Place { key: state.selected, rank: state.rank, offset: state.offset }
+    state.mode = .Filter
+}
+
+// The list follows the draft, so every change re-places the selection.
+priv fn filter_key(mut state: State, code: u32, mods: u8) {
+    if code == terminal.KEY_ENTER {
+        state.query = state.edit.clone()
+        state.mode = .Normal
+    } else if code == terminal.KEY_ESCAPE {
+        state.mode = .Normal
+        state.selected = state.prior.key
+        state.rank = state.prior.rank
+        state.offset = state.prior.offset
+    } else if code == terminal.KEY_BACKSPACE {
+        shorten_query(mut state.edit)
+    } else if code == 'u' && (mods & terminal.MOD_CTRL) != 0 {
+        state.edit = ""
+    } else if (mods & (terminal.MOD_CTRL | terminal.MOD_ALT | terminal.MOD_SUPER)) == 0 && (code < 0xE000 || code > 0xF8FF) {
+        // Keys that type nothing are reported in the private use area.
+        let typed: str = ""
+        std.text.push_scalar(mut typed, code)
+        extend_query(mut state.edit, typed)
+    }
+    keep_selection(mut state)
+}
+
+// Pasted text is only ever filter text; its controls are dropped, never obeyed.
+pub fn paste(mut state: State, bytes: [u8], visible_rows: u64) {
+    if !(state.mode is .Filter) || visible_rows == 0 { return }
+    extend_query(mut state.edit, terminal.sanitize(std.text.from_utf8_lossy(bytes)))
+    keep_selection(mut state)
+    settle(mut state, visible_rows)
 }
 
 // Rows are Auto followed by the interfaces.
@@ -134,22 +191,36 @@ pub fn handle(mut state: State, ev: terminal.Event, visible_rows: u64) -> bool {
         if code == 'c' && (mods & terminal.MOD_CTRL) != 0 { return true }
         // A modal mode consumes every other key.
         if state.mode is .Picker { picker_key(mut state, ev, code); return false }
+        if state.mode is .Filter {
+            // Hidden behind the resize prompt, the draft is kept as it is.
+            if visible_rows > 0 {
+                filter_key(mut state, code, mods)
+                settle(mut state, visible_rows)
+            }
+            return false
+        }
         if ev.types('q') { return true }
+        if ev.types('/') && state.mode is .Normal && visible_rows > 0 { open_filter(mut state); return false }
         if ev.types('i') && state.mode is .Normal { open_picker(mut state); return false }
         if ev.types(' ') {
             state.paused = !state.paused
             if !state.paused { state.rebase = true }
         }
         if ev.types('?') { state.mode = if state.mode is .Help { .Normal } else { .Help } }
-        if code == terminal.KEY_ESCAPE { state.mode = .Normal }
+        if code == terminal.KEY_ESCAPE {
+            // Esc closes help; with nothing open it clears the filter.
+            if state.mode is .Normal { state.query = "" }
+            state.mode = .Normal
+        }
         if ev.types('c') { state.sort = 0 }
         if ev.types('m') { state.sort = 1 }
         if ev.types('n') { state.sort = 2 }
         sort_processes(mut state.data, state.sort)
         keep_selection(mut state)
         if visible_rows > 0 {
-            if code == terminal.KEY_DOWN || ev.types('j') { select(mut state, state.rank + 1) }
-            if code == terminal.KEY_UP || ev.types('k') { select(mut state, delta(state.rank, 1)) }
+            let list = matching(state.data.procs, state.query)
+            if code == terminal.KEY_DOWN || ev.types('j') { select(mut state, list, state.rank + 1) }
+            if code == terminal.KEY_UP || ev.types('k') { select(mut state, list, delta(state.rank, 1)) }
         }
         settle(mut state, visible_rows)
     }
@@ -164,7 +235,7 @@ pub fn main() -> u8 {
             return 1
         }
         if args.len() == 1 && args[0] == "--help" {
-            std.sys.Stdio.eprintln("btop-blood [--once | --help]\nq quit · space pause · c/m/n sort · j/k or arrows select · i interface · ? help")
+            std.sys.Stdio.eprintln("btop-blood [--once | --help]\nq quit · space pause · c/m/n sort · / filter · j/k or arrows select · i interface · ? help")
             return 0
         }
         let state = State {}
@@ -229,7 +300,10 @@ pub fn main() -> u8 {
             loop {
                 let ev = screen.read_event(buffer[0..count.to_u64()])
                 if ev is .None { break }
-                if handle(mut state, ev, table_rows(screen.grid.cols, screen.grid.rows)) { return 0 }
+                let rows = table_rows(screen.grid.cols, screen.grid.rows)
+                // A paste points into the screen's input buffer.
+                if ev is .Paste { span } { paste(mut state, screen.rx.view_span(span), rows) }
+                if handle(mut state, ev, rows) { return 0 }
             }
             // Resuming takes a new baseline at once instead of at the next tick.
             if state.rebase && !state.paused { due = 0 }

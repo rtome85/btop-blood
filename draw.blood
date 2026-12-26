@@ -276,20 +276,26 @@ priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h:
 
 priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
     let sorts = ["cpu", "memory", "name"]
-    panel(mut g, x, y, w, h, "processes · ${s.data.procs.len()} · ${sorts[s.sort]} ↓${stale(s.data.procs_stale)}", GOLD)
+    let query = active_query(s)
+    let list = matching(s.data.procs, query)
+    let count_text = if query == "" { "${list.len()}" } else { "${list.len()}/${s.data.procs.len()}" }
+    panel(mut g, x, y, w, h, "processes · $count_text · ${sorts[s.sort]} ↓${stale(s.data.procs_stale)}", GOLD)
     let user_width: u64 = if w >= 56 { 10 } else { 0 }
     let command_width = w - 35 - user_width
     text(mut g, x + 2, y + 1, w - 4, "    PID  COMMAND", MUTED)
     if user_width > 0 { text(mut g, x + 11 + command_width, y + 1, user_width - 1, " USER", MUTED) }
     text(mut g, x + w - 23, y + 1, 21, " S    CPU%        MEM", MUTED)
     let count = process_capacity(g.rows)
-    let total = s.data.procs.len()
-    if total == 0 { return }
+    let total = list.len()
+    if total == 0 {
+        if query != "" { text(mut g, x + 2, y + 2, w - 4, "No matching processes", MUTED) }
+        return
+    }
     let rank = std.num.min(s.rank, total - 1)
     let start = viewport(s.offset, rank, total, count)
     let end = std.num.min(total, start + count)
     for i in start..end {
-        let p = s.data.procs[i]
+        let p = s.data.procs[list[i]]
         let row = y + 2 + i - start
         let chosen = i == rank
         let ground = if chosen { SELECTED } else { BG }
@@ -309,6 +315,16 @@ priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h:
     let range = " ${rank + 1} of $total · rows ${start + 1}-$end "
     let width = std.text.str_width(range)
     if width + 4 <= w { text(mut g, x + w - 2 - width, y + h - 1, width, range, GOLD) }
+}
+
+// The end of `value` that fits in `width` cells, so the cursor after it stays in view.
+priv fn tail(value: str, width: u64) -> str {
+    let start: u64 = 0
+    while start < value.len() && std.text.str_width(value[start..value.len()]) > width {
+        start += 1
+        while !value.is_char_boundary(start) { start += 1 }
+    }
+    value[start..value.len()].clone()
 }
 
 priv fn link_state(up: Option<bool>) -> str {
@@ -368,8 +384,8 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     terminal.clear_rect(mut g, terminal.rect(0, 0, g.cols, g.rows), pen(INK))
     if table_rows(g.cols, g.rows) == 0 {
         text(mut g, 1, 1, delta(g.cols, 2), "btop / blood", CYAN)
-        // The picker consumes q.
-        let quit = if s.mode is .Picker { "Ctrl-C" } else { "q" }
+        // The picker and the filter editor consume q.
+        let quit = if s.mode is .Picker || s.mode is .Filter { "Ctrl-C" } else { "q" }
         text(mut g, 1, 3, delta(g.cols, 2), "Resize to at least 80 × 24. Press $quit to quit.", INK)
         return
     }
@@ -393,19 +409,27 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     process_panel(mut g, s, left + 2, y, g.cols - left - 3, h)
     let hints = if s.mode is .Picker {
         "↑↓ choose  Enter apply  Esc cancel  Ctrl-C quit"
+    } else if s.mode is .Filter {
+        "type to filter  Enter apply  Esc cancel  ^U clear  Ctrl-C quit"
     } else {
-        "q quit  space pause  c/m/n sort  ↑↓ select  i interface  ? help"
+        "q quit  / filter  c/m/n sort  ↑↓ select  i iface  space pause  ? help"
     }
     text(mut g, 3, g.rows - 2, g.cols - 6, hints, MUTED)
     text(mut g, 3, g.rows - 1, g.cols - 6, load_reading(s.data.load), MUTED)
+    let query = active_query(s)
+    if s.mode is .Filter {
+        text(mut g, 28, g.rows - 1, g.cols - 31, "filter /${tail(query, g.cols - 40)}▏", GOLD)
+    } else if query != "" {
+        text(mut g, 28, g.rows - 1, g.cols - 31, "filter /${tail(query, g.cols - 52)}  Esc clears", GOLD)
+    }
     if s.mode is .Picker { picker(mut g, s) }
     if s.mode is .Help {
         let x = (g.cols - 62) / 2
-        let y0 = (g.rows - 16) / 2
-        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 16), pen(INK))
-        panel(mut g, x, y0, 62, 16, "keys & metrics", CYAN)
-        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Select a process", "i             Choose the network interface", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "~ marks a requested clock. SoC power includes the CPU.", "Read-only Linux /proc monitor. No process control."]
-        for i in 0..lines.len() { text(mut g, x + 2, y0 + 1 + i, 58, lines[i], if i < 6 { INK } else { MUTED }) }
+        let y0 = (g.rows - 17) / 2
+        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 17), pen(INK))
+        panel(mut g, x, y0, 62, 17, "keys & metrics", CYAN)
+        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "/             Filter by name, PID or user", "↑↓ / j k      Select a process", "i             Choose the network interface", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "~ marks a requested clock. SoC power includes the CPU.", "Read-only Linux /proc monitor. No process control."]
+        for i in 0..lines.len() { text(mut g, x + 2, y0 + 1 + i, 58, lines[i], if i < 7 { INK } else { MUTED }) }
         text(mut g, x + 2, y0 + 1 + lines.len(), 58, cpu_sources(s.hw), MUTED)
         text(mut g, x + 2, y0 + 2 + lines.len(), 58, gpu_sources(s.hw.gpu), MUTED)
     }
