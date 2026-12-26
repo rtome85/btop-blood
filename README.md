@@ -6,7 +6,7 @@ filesystem, one network interface, and a scrollable process table, with a dark p
 
 The next version, `Classic+`, is being built in steps
 ([progress](docs/tasks/todo.md)). Core measurements, interface selection, the root
-filesystem, the AMD GPU and CPU sensors are done; the layout is still the initial one, and the
+filesystem, the AMD GPU, CPU sensors and process selection are done; the layout is still the initial one, and the
 remaining controls shown in the Pen designs below are not implemented
 yet.
 
@@ -100,8 +100,8 @@ make check
 ```
 
 Blood tests cover parsing, CPU accounting, PID reuse, memory, interface counters
-and Auto selection, the interface picker, the libc boundary, root filesystem and
-GPU discovery, keyboard handling,
+and Auto selection, the interface picker, the libc boundary, root filesystem,
+GPU and CPU sensor discovery, process users and selection, keyboard handling,
 sorting, and rendering at several sizes. The Python PTY test checks raw mode,
 resizing, pause/help/picker, and restoration after `q`, Ctrl-C, and SIGTERM.
 `make check` runs Blood check and lint.
@@ -148,7 +148,7 @@ on the btop reference. [Compare them in the PDF](design-previews/comparison.pdf)
 | Signal | Larger history graphs, hardware rail, top-process summary | [PNG](design-previews/signal.png) |
 | Process Lab | Process workspace with a selected-process inspector | [PNG](design-previews/process-lab.png) |
 
-These are static concepts with illustrative telemetry. Filtering, row selection, tree mode, and the inspector shown in the
+These are static concepts with illustrative telemetry. Filtering, tree mode, and the inspector shown in the
 designs are future work. The executable currently supports the keys documented
 above, and no design direction has been implemented yet.
 
