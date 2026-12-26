@@ -1,6 +1,6 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–12 and Checkpoints A–D done; A–C merged, D not yet merged; Task 13 is next (last updated 2026-12-26).
+Status: Tasks 1–12 and Checkpoints A–D done and merged; Task 13 is next (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -310,7 +310,8 @@ discrete-GPU power and a missing `k10temp` were checked with fixtures only.
 Changed after review on 2026-12-26: the spec's first-row selection made an
 untouched list follow that process away from the top consumers (seen at rows
 411–417 of 581). The highlight now stays on the top row until Up or Down is
-pressed, and holds the selected identity from then on.
+pressed, and holds the selected identity from then on. Merged into `main` in
+[PR #5](https://github.com/rtome85/btop-blood/pull/5).
 
 ## Task 13: Filter editor
 
