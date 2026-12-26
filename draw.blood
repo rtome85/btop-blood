@@ -553,7 +553,7 @@ priv fn memory_full(mut g: terminal.Grid, s: State, box: Area) {
     let right_x = x + half + if wide { 5 } else { 3 }
     let right_w = box.x + box.w - if wide { 3 } else { 2 } - right_x
     let spaced = box.h - 2 >= 10
-    let left: [u64; 6] = if spaced { [1, 2, 4, 5, 7, 8] } else { [0, 1, 2, 3, 4, 5] }
+    let left: [u64; 6] = if spaced { [1, 2, 4, 6, 7, 8] } else { [0, 1, 2, 3, 4, 5] }
     let disk: [u64; 7] = if spaced { [1, 3, 4, 5, 6, 8, 9] } else { [0, 1, 2, 3, 4, 5, 6] }
     let first: u64 = if spaced { 1 } else { 0 }
     let past: u64 = if spaced { 10 } else { box.h - 2 }
