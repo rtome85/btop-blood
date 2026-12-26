@@ -1,0 +1,35 @@
+namespace btop
+
+// Expected values come from the header probe recorded in docs/classic-plus/validation.md.
+test "statvfs mirrors the size and alignment of the C struct" {
+    assert std.mem.size_of<StatVfs>() == 112
+    assert std.mem.align_of<StatVfs>() == 8
+}
+
+test "statvfs fills the fields of a real filesystem" {
+    provide { Libc } {
+        let .Some(fs) = file_system(c"/") else { assert false; return }
+        assert fs.frsize >= 512 && fs.bsize >= 512
+        assert fs.blocks > 0 && fs.bfree <= fs.blocks && fs.bavail <= fs.bfree
+        assert fs.namemax >= 14 && fs.namemax <= 4096
+    }
+}
+
+test "statvfs failure is absent rather than a zeroed filesystem" {
+    provide { Libc } {
+        assert file_system(c"/no/such/btop/path").is_none()
+    }
+}
+
+test "clock ticks come from sysconf" {
+    provide { Libc } {
+        let .Some(ticks) = clock_ticks() else { assert false; return }
+        assert ticks > 0 && ticks <= 1000000
+    }
+}
+
+test "a failed or nonsensical sysconf result is absent, never 100" {
+    assert positive_ticks(-1).is_none()
+    assert positive_ticks(0).is_none()
+    assert (positive_ticks(250) ?? 0) == 250
+}
