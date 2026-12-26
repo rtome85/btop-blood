@@ -479,6 +479,10 @@ test "rows carry users, unknowns and lifetime, and vanished processes are skippe
             if p.pid == 43 { assert p.user == "61000" }
             if p.pid == 44 { assert p.user == "" && p.uid.is_none() }
         }
+        // A core going away changes what the aggregate counts, so process CPU warms up again.
+        std.sys.write_text("/proc/stat", "cpu 300 0 0 150 0 0 0 0\ncpu0 150 0 0 75 0 0 0 0\n")?
+        refresh(mut state)?
+        for p in state.data.procs { assert p.cpu.is_none() }
     }
 }
 
