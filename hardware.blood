@@ -22,12 +22,29 @@ pub struct RootIo {
 
 pub struct Unattributed { pub reason: str }
 
+// One sensor value, or why there is none.
+@derive(Copy)
+pub enum Gauge { Value(i64), Missing, Denied, Invalid, Faulted }
+
+// The one AMDGPU device on screen. `slot` is its PCI address, which survives the card and
+// hwmon numbers changing. `busy` is in tenths of a percent, VRAM in bytes and `temp` in
+// millidegrees Celsius.
+pub struct Gpu {
+    pub card: str, pub slot: str, pub name: str, pub hwmon: str = "", pub boot: bool = false,
+    pub busy: Gauge = .Missing, pub vram_used: Gauge = .Missing,
+    pub vram_total: Gauge = .Missing, pub temp: Gauge = .Missing
+}
+
 // Everything optional about the machine, prepared for drawing. Absent means unavailable.
-pub struct Hardware { pub root: Option<Capacity> = .None, pub io: RootIo = RootIo {} }
+pub struct Hardware {
+    pub root: Option<Capacity> = .None, pub io: RootIo = RootIo {},
+    pub gpu: Option<Gpu> = .None, pub scanned_at: Option<u64> = .None
+}
 
 priv const MOUNT_LIMIT: u64 = 1048576
 priv const DEVICE_LIMIT: u64 = 4096
 priv const REDISCOVER: u64 = 5000000000
+priv const CARD_LIMIT: u64 = 64
 
 priv fn bytes(blocks: u64, size: u64) -> Option<u64> {
     if size != 0 && blocks > std.u64.MAX / size { .None } else { .Some(blocks * size) }
@@ -204,6 +221,134 @@ priv fn root_io(prior: RootIo, now: u64, rebase: bool) -> RootIo needs { std.sys
     move io
 }
 
+priv fn fault(kind: std.sys.IoKind) -> Gauge {
+    if kind is .NotFound { .Missing } else if kind is .Denied { .Denied } else { .Faulted }
+}
+
+priv fn gauge(path: str) -> Gauge needs { std.sys.Fs } {
+    let text = read_bounded(path, DEVICE_LIMIT) catch {
+        std.sys.IoError { kind, .. } => return fault(kind),
+        std.Malformed { .. } => return .Invalid
+    }
+    let parsed: Option<i64> = try std.num.parse_i64(text.trim())
+    let .Some(value) = parsed else { return .Invalid }
+    .Value(value)
+}
+
+priv fn line_value(text: str, key: str) -> Option<str> {
+    for line in text.lines() {
+        if line.starts_with(key) { return .Some(line[key.len()..line.len()].clone()) }
+    }
+    .None
+}
+
+priv fn trimmed(path: str) -> str needs { std.sys.Fs } {
+    let text: Option<str> = try read_bounded(path, DEVICE_LIMIT)
+    let .Some(value) = text else { return "" }
+    value.trim().clone()
+}
+
+// The PCI address of the card, if the amdgpu driver owns it.
+priv fn amd_slot(card: str) -> Option<str> needs { std.sys.Fs } {
+    let text: Option<str> = try read_bounded("/sys/class/drm/$card/device/uevent", DEVICE_LIMIT)
+    let .Some(uevent) = text else { return .None }
+    let .Some(driver) = line_value(uevent, "DRIVER=") else { return .None }
+    if driver != "amdgpu" { return .None }
+    line_value(uevent, "PCI_SLOT_NAME=")
+}
+
+// `card<N>`, not a connector such as `card1-DP-1`.
+priv fn is_card(name: str) -> bool {
+    if !name.starts_with("card") { return false }
+    let number: Option<u64> = try std.num.parse_u64(name[4..name.len()])
+    number.is_some()
+}
+
+priv fn amd_cards() -> Vec<Gpu> needs { std.sys.Fs } {
+    let cards: Vec<Gpu> = []
+    let seen: u64 = 0
+    for card in members("/sys/class/drm") {
+        if !is_card(card) { continue }
+        seen += 1
+        if seen > CARD_LIMIT { break }
+        let .Some(slot) = amd_slot(card) else { continue }
+        let boot = trimmed("/sys/class/drm/$card/device/boot_vga") == "1"
+        let product = trimmed("/sys/class/drm/$card/device/product_name")
+        let name = terminal.sanitize_visible(if product == "" { "AMD GPU $slot" } else { product })
+        cards.push(Gpu { card: card.clone(), slot: move slot, name: move name, boot })
+    }
+    cards.sort_by { a, b => a.slot.cmp(b.slot) }
+    move cards
+}
+
+priv fn amd_hwmon(card: str) -> str needs { std.sys.Fs } {
+    let root = "/sys/class/drm/$card/device/hwmon"
+    for entry in members(root) {
+        if trimmed("$root/$entry/name") == "amdgpu" { return "$root/$entry" }
+    }
+    ""
+}
+
+// The device already shown stays; otherwise the boot display, then the lowest PCI address.
+priv fn discover(shown: str) -> Option<Gpu> needs { std.sys.Fs } {
+    let cards = amd_cards()
+    if cards.is_empty() { return .None }
+    let chosen: Option<u64> = .None
+    for i in 0..cards.len() {
+        if cards[i].slot == shown { chosen = .Some(i) }
+    }
+    if chosen.is_none() {
+        for i in 0..cards.len() {
+            if cards[i].boot { chosen = .Some(i); break }
+        }
+    }
+    let at = chosen ?? 0
+    let card = cards[at].card.clone()
+    .Some(Gpu {
+        card: card.clone(), slot: cards[at].slot.clone(), name: cards[at].name.clone(),
+        hwmon: amd_hwmon(card), boot: cards[at].boot
+    })
+}
+
+priv fn read_gpu(known: Gpu) -> Gpu needs { std.sys.Fs } {
+    let gpu = Gpu {
+        card: known.card.clone(), slot: known.slot.clone(), name: known.name.clone(),
+        hwmon: known.hwmon.clone(), boot: known.boot
+    }
+    // The card number may now belong to another device, or to none.
+    if (amd_slot(gpu.card) ?? "") != gpu.slot { return move gpu }
+    let root = "/sys/class/drm/${gpu.card}/device"
+    gpu.busy = match gauge("$root/gpu_busy_percent") {
+        .Value(percent) => if percent >= 0 && percent <= 100 { .Value(percent * 10) } else { .Invalid },
+        other => other
+    }
+    gpu.vram_used = gauge("$root/mem_info_vram_used")
+    gpu.vram_total = gauge("$root/mem_info_vram_total")
+    if gpu.vram_total is .Value(total) { if total <= 0 { gpu.vram_total = .Invalid } }
+    if gpu.vram_used is .Value(used) {
+        if used < 0 { gpu.vram_used = .Invalid }
+        if gpu.vram_total is .Value(total) {
+            if used > total { gpu.vram_used = .Invalid; gpu.vram_total = .Invalid }
+        }
+    }
+    if gpu.hwmon != "" {
+        gpu.temp = if trimmed("${gpu.hwmon}/temp1_fault") == "1" { .Faulted } else { gauge("${gpu.hwmon}/temp1_input") }
+        // Outside absolute zero to 1000°C is not a temperature.
+        if gpu.temp is .Value(t) { if t < -273150 || t > 1000000 { gpu.temp = .Invalid } }
+    }
+    move gpu
+}
+
 pub fn collect(prior: Hardware, now: u64, rebase: bool) -> Hardware needs { std.sys.Fs, Libc } {
-    Hardware { root: root_capacity(), io: root_io(prior.io, now, rebase) }
+    let due = if prior.scanned_at is .Some(at) { delta(now, at) >= REDISCOVER } else { true }
+    let found: Option<Gpu> = if due {
+        discover(if prior.gpu is .Some(gpu) { gpu.slot } else { "" })
+    } else {
+        prior.gpu.clone()
+    }
+    let gpu: Option<Gpu> = if found is .Some(known) { .Some(read_gpu(known)) } else { .None }
+    Hardware {
+        root: root_capacity(), io: root_io(prior.io, now, rebase),
+        gpu: move gpu, scanned_at: if due { .Some(now) } else { prior.scanned_at }
+    }
 }

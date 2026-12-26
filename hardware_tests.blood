@@ -178,3 +178,141 @@ test "root traffic is labelled with its device, and N/A is explicit" {
     let none = rendered(state, 120, 40)
     assert none.contains("ROOT N/A") && none.contains("I/O N/A · overlay")
 }
+
+priv fn card(name: str, slot: str, driver: str, boot: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let device = "/sys/class/drm/$name/device"
+    std.sys.Fs.make_dir_all(device)?
+    std.sys.write_text("$device/uevent", "DRIVER=$driver\nPCI_SLOT_NAME=$slot\n")?
+    std.sys.write_text("$device/boot_vga", "$boot\n")?
+}
+
+priv fn readings(name: str, hwmon: str, busy: str, temp: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let device = "/sys/class/drm/$name/device"
+    std.sys.write_text("$device/gpu_busy_percent", "$busy\n")?
+    std.sys.write_text("$device/mem_info_vram_used", "1073741824\n")?
+    std.sys.write_text("$device/mem_info_vram_total", "4294967296\n")?
+    std.sys.Fs.make_dir_all("$device/hwmon/$hwmon")?
+    std.sys.write_text("$device/hwmon/$hwmon/name", "amdgpu\n")?
+    std.sys.write_text("$device/hwmon/$hwmon/temp1_input", "$temp\n")?
+}
+
+priv fn value(reading: Gauge) -> i64 {
+    let .Value(v) = reading else { return -1 }
+    v
+}
+
+priv fn slot_of(hw: Hardware) -> str {
+    let .Some(gpu) = hw.gpu else { return "-" }
+    gpu.slot.clone()
+}
+
+test "a card1 with a high hwmon number is discovered and converted" {
+    provide { std.sys.MemFs, Libc } {
+        card("card1", "0000:65:00.0", "amdgpu", "1")?
+        std.sys.Fs.make_dir_all("/sys/class/drm/card1-DP-1")?
+        readings("card1", "hwmon7", "0", "46000")?
+        let .Some(gpu) = collect(Hardware {}, SECOND, false).gpu else { assert false; return }
+        assert gpu.card == "card1" && gpu.name == "AMD GPU 0000:65:00.0"
+        // A measured zero is a reading, not an absence.
+        assert value(gpu.busy) == 0 && value(gpu.temp) == 46000
+        assert value(gpu.vram_used) == 1073741824 && value(gpu.vram_total) == 4294967296
+        assert gpu_line(.Some(gpu.clone()), 60) == "GPU 0.0%  VRAM 1.0 GiB / 4.0 GiB  temp 46.0°C"
+        assert gpu_line(.Some(gpu.clone()), 33) == "GPU 0.0% 1.0/4.0G 46.0°C"
+    }
+}
+
+test "the boot display wins, then the lowest address, and the choice stays put" {
+    provide { std.sys.MemFs, Libc } {
+        card("card0", "0000:03:00.0", "amdgpu", "0")?
+        card("card1", "0000:65:00.0", "amdgpu", "1")?
+        card("card2", "0000:01:00.0", "nvidia", "1")?
+        let first = collect(Hardware {}, SECOND, false)
+        assert slot_of(first) == "0000:65:00.0"
+        std.sys.write_text("/sys/class/drm/card1/device/boot_vga", "0\n")?
+        assert slot_of(collect(Hardware {}, SECOND, false)) == "0000:03:00.0"
+        assert slot_of(collect(first, 7 * SECOND, false)) == "0000:65:00.0"
+    }
+}
+
+test "without an AMD device, or without sysfs, there is no GPU" {
+    provide { std.sys.MemFs, Libc } {
+        assert collect(Hardware {}, SECOND, false).gpu.is_none()
+        card("card0", "0000:01:00.0", "i915", "1")?
+        assert collect(Hardware {}, SECOND, false).gpu.is_none()
+        assert gpu_line(.None, 40) == "GPU N/A · no AMD device"
+    }
+}
+
+test "re-enumeration and removal never attach another device's readings" {
+    provide { std.sys.MemFs, Libc } {
+        card("card1", "0000:65:00.0", "amdgpu", "1")?
+        readings("card1", "hwmon2", "40", "50000")?
+        let first = collect(Hardware {}, SECOND, false)
+
+        // card1 is now a different device; the next sample must not read it as the old one.
+        card("card1", "0000:03:00.0", "amdgpu", "0")?
+        readings("card1", "hwmon2", "99", "90000")?
+        let .Some(gone) = collect(first, 2 * SECOND, false).gpu else { assert false; return }
+        assert gone.slot == "0000:65:00.0" && value(gone.busy) == -1 && value(gone.temp) == -1
+
+        card("card0", "0000:65:00.0", "amdgpu", "1")?
+        readings("card0", "hwmon5", "41", "51000")?
+        let .Some(back) = collect(first, 7 * SECOND, false).gpu else { assert false; return }
+        assert back.card == "card0" && value(back.busy) == 410 && value(back.temp) == 51000
+    }
+}
+
+test "GPU fields fail independently and never read as zero" {
+    provide { std.sys.MemFs, Libc } {
+        card("card0", "0000:03:00.0", "amdgpu", "1")?
+        readings("card0", "hwmon0", "101", "hot")?
+        let device = "/sys/class/drm/card0/device"
+        std.sys.write_text("$device/mem_info_vram_used", "5000000000\n")?
+        let .Some(bad) = collect(Hardware {}, SECOND, false).gpu else { assert false; return }
+        assert bad.busy is .Invalid && bad.temp is .Invalid
+        assert bad.vram_used is .Invalid && bad.vram_total is .Invalid
+
+        std.sys.Fs.remove("$device/gpu_busy_percent")?
+        std.sys.write_text("$device/mem_info_vram_used", "1\n")?
+        std.sys.write_text("$device/hwmon/hwmon0/temp1_input", "-5500\n")?
+        let .Some(partial) = collect(Hardware {}, SECOND, false).gpu else { assert false; return }
+        assert partial.busy is .Missing && value(partial.vram_used) == 1
+        assert gpu_line(.Some(partial.clone()), 60).contains("GPU N/A") && gpu_line(.Some(partial.clone()), 60).contains("temp -5.5°C")
+
+        std.sys.write_text("$device/hwmon/hwmon0/temp1_fault", "1\n")?
+        let .Some(faulted) = collect(Hardware {}, SECOND, false).gpu else { assert false; return }
+        assert faulted.temp is .Faulted
+    }
+}
+
+test "a denied source is told apart from a missing one" {
+    assert fault(.Denied) is .Denied
+    assert fault(.NotFound) is .Missing
+    assert fault(.IsDir) is .Faulted
+}
+
+test "a new card is noticed within five seconds, not sooner" {
+    provide { std.sys.MemFs, Libc } {
+        let none = collect(Hardware {}, SECOND, false)
+        card("card0", "0000:03:00.0", "amdgpu", "1")?
+        let early = collect(none, 5 * SECOND, false)
+        assert early.gpu.is_none()
+        assert slot_of(collect(early, 6 * SECOND, false)) == "0000:03:00.0"
+    }
+}
+
+test "the GPU strip and its source states are on screen at every supported size" {
+    let state = measured()
+    state.data.cpus = [Cpu {}]
+    state.hw.gpu = .Some(Gpu {
+        card: "card1", slot: "0000:65:00.0", name: "AMD GPU 0000:65:00.0",
+        busy: .Value(1000), vram_used: .Value(13421772800), vram_total: .Value(17179869184), temp: .Value(105000)
+    })
+    let sizes: Vec<(u16, u16)> = [(80, 24), (100, 30), (120, 40), (144, 44)]
+    for size in sizes {
+        let out = rendered(state, size.0, size.1)
+        assert out.contains("GPU 100.0%") && out.contains("105.0°C") && out.contains("AMD GPU 0000:65:00.0")
+    }
+    state.mode = .Help
+    assert rendered(state, 80, 24).contains("GPU: busy ok · VRAM ok · temp ok")
+}

@@ -88,12 +88,65 @@ priv fn graph(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, history: Vec
     }
 }
 
+priv fn degrees(reading: Gauge) -> str {
+    let .Value(milli) = reading else { return "N/A" }
+    let sign = if milli < 0 { "-" } else { "" }
+    let size = if milli < 0 { -milli } else { milli }
+    "$sign${size / 1000}.${size % 1000 / 100}°C"
+}
+
+priv fn load_percent(reading: Gauge) -> str {
+    let .Value(tenths) = reading else { return "N/A" }
+    percent(tenths.to_u64())
+}
+
+priv fn gibibytes(bytes: i64) -> str {
+    let tenth = (bytes.to_f64() * 10.0 / 1073741824.0).to_u64()
+    "${tenth / 10}.${tenth % 10}"
+}
+
+// Utilization, reported VRAM and temperature, shortened to fit so no unit is cut off.
+pub fn gpu_line(gpu: Option<Gpu>, width: u64) -> str {
+    let .Some(found) = gpu else { return "GPU N/A · no AMD device" }
+    let busy = load_percent(found.busy)
+    let temp = degrees(found.temp)
+    let long = "N/A"
+    let short = "N/A"
+    if found.vram_used is .Value(used) {
+        if found.vram_total is .Value(total) {
+            long = "${human(used.to_u64())} / ${human(total.to_u64())}"
+            short = "${gibibytes(used)}/${gibibytes(total)}G"
+        }
+    }
+    let full = "GPU $busy  VRAM $long  temp $temp"
+    if std.text.str_width(full) <= width { return move full }
+    "GPU $busy ${if short == "N/A" { "VRAM N/A" } else { short }} $temp"
+}
+
+priv fn source(reading: Gauge) -> str {
+    match reading {
+        .Value(_) => "ok",
+        .Missing => "missing",
+        .Denied => "denied",
+        .Invalid => "invalid",
+        .Faulted => "faulted"
+    }
+}
+
+priv fn gpu_sources(gpu: Option<Gpu>) -> str {
+    let .Some(found) = gpu else { return "GPU: no AMD device found." }
+    let vram = if found.vram_used is .Value(_) { source(found.vram_total) } else { source(found.vram_used) }
+    "GPU: busy ${source(found.busy)} · VRAM $vram · temp ${source(found.temp)}"
+}
+
 priv fn cpu_panel(mut g: terminal.Grid, s: State, h: u64) {
     let w = g.cols
     let split = w / 2
     let usage = s.data.cpus[0].usage
-    panel(mut g, 1, 2, w - 2, h, "cpu · ${delta(s.data.cpus.len(), 1)} logical${stale(s.data.cpu_stale)}", CYAN)
+    let device = if s.hw.gpu is .Some(gpu) { " · ${gpu.name}" } else { "" }
+    panel(mut g, 1, 2, w - 2, h, "cpu · ${delta(s.data.cpus.len(), 1)} logical${stale(s.data.cpu_stale)}$device", CYAN)
     text(mut g, 4, 3, split - 7, s.model, INK)
+    text(mut g, 4, 4, split - 7, gpu_line(s.hw.gpu, split - 7), PURPLE)
     text(mut g, 4, 5, split - 8, "TOTAL  ${reading(usage)}", CYAN)
     meter(mut g, 4, 6, split - 8, usage ?? 0, CYAN)
     graph(mut g, 4, 7, split - 8, h - 6, s.history)
@@ -274,10 +327,11 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     if s.mode is .Picker { picker(mut g, s) }
     if s.mode is .Help {
         let x = (g.cols - 62) / 2
-        let y0 = (g.rows - 13) / 2
-        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 13), pen(INK))
-        panel(mut g, x, y0, 62, 13, "keys & metrics", CYAN)
+        let y0 = (g.rows - 14) / 2
+        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 14), pen(INK))
+        panel(mut g, x, y0, 62, 14, "keys & metrics", CYAN)
         let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Scroll the process list", "i             Choose the network interface", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "Read-only Linux /proc monitor. No process control."]
         for i in 0..lines.len() { text(mut g, x + 2, y0 + 1 + i, 58, lines[i], if i < 6 { INK } else { MUTED }) }
+        text(mut g, x + 2, y0 + 1 + lines.len(), 58, gpu_sources(s.hw.gpu), MUTED)
     }
 }
