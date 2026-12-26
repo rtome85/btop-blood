@@ -1,7 +1,6 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–6 and Checkpoints A–B merged; Tasks 7–9 and Checkpoint C done on
-`feat/classic-plus-checkpoint-c`, not yet merged; Task 10 is next (last updated 2026-12-26).
+Status: Tasks 1–9 and Checkpoints A–C done and merged; Task 10 is next (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -234,7 +233,8 @@ followed a 300 MiB test write, and GPU busy, VRAM and temperature matched sysfs.
 Unsupported roots and missing, non-AMD, removed or faulted GPUs were checked with
 fixtures only; a denied source only through its error mapping. Details are in
 `docs/classic-plus/validation.md` (local). Root capacity and I/O are omitted below 29
-rows, including at 80×24.
+rows, including at 80×24. Merged into `main` in
+[PR #4](https://github.com/rtome85/btop-blood/pull/4).
 
 ## Task 10: CPU sensors
 
