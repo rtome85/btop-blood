@@ -1277,6 +1277,29 @@ test "every colour depth keeps the same text, so nothing depends on colour alone
     let screen = terminal.Screen.from_caps(terminal.caps_for_env("xterm", "", .None, .None, true), .Dark, 120, 40)
     draw(mut screen.grid, state)
     assert screen.present(1) > 0 && grid_text(screen.grid) == full
+    // Sixteen colours draw by another path, which the app chooses with this flag.
+    state.basic = true
+    assert painted(state, "xterm", "", .None, 120, 40) == full
+}
+
+test "an unknown reading has no meter, so it cannot pass for zero" {
+    let state = fixture()
+    state.data.cpus = [Cpu {}, Cpu { id: .Some(0) }]
+    state.data.mem = Memory { total: 1024 }
+    state.hw.root = .None
+    state.hw.gpu = .Some(Gpu { card: "card0", slot: "0000:01:00.0", name: "AMD GPU" })
+    let sizes: Vec<(u16, u16)> = [(80, 24), (144, 44)]
+    for size in sizes { assert !painted(state, "xterm", "", .None, size.0, size.1).contains("▄") }
+    // A measured zero does have its empty meter.
+    state.data.mem = Memory { total: 1024, used: .Some(0) }
+    for size in sizes { assert painted(state, "xterm", "", .None, size.0, size.1).contains("▄") }
+}
+
+test "a size too long for its place drops the decimal, never the unit" {
+    let gibibyte: u64 = 1073741824
+    assert compact(1000 * gibibyte) == "1000.0G" && compact(1000 * gibibyte, 6) == "1000G"
+    assert compact(16 * gibibyte, 4) == "16G" && compact(gibibyte, 4) == "1.0G"
+    assert screen_text(crowded(), 120, 36).contains("1023G / 1023G")
 }
 
 test "the ASCII fallback draws panels, selection, meters and traces in ASCII" {

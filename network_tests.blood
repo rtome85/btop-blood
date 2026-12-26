@@ -111,14 +111,16 @@ test "Auto follows the default route, never sums, and restarts history on a swit
         assert (state.data.rx_rate ?? 0) > 0 && state.rx_history.len() == 2
 
         std.sys.write_text("/proc/net/route", "${route4("wlan0", "0003", 600)}${route4("eth0", "0003", 100)}")?
-        counters(3000, 7000)?
+        // Received and sent differ here, so each total below can only be its own.
+        std.sys.write_text("/proc/net/dev", "${row("eth0", 3000, 5000)}${row("wlan0", 7000, 7000)}")?
         refresh(mut state)?
         assert name_of(state.shown) == "eth0" && state.data.rx_rate.is_none()
         assert state.rx_history.len() == 1 && state.rx_history[0].value.is_none()
         let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 144, 44)
         draw(mut screen.grid, state)
         let out = grid_text(screen.grid)
-        assert out.contains("3 net · eth0") && out.contains("2.9 KiB total")
+        assert out.contains("3 net · eth0")
+        assert span(screen.grid, 37, 34, 13) == "2.9 KiB total" && span(screen.grid, 37, 37, 13) == "4.8 KiB total"
 
         std.sys.write_text("/proc/net/dev", "")?
         refresh(mut state)?
