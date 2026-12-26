@@ -1,6 +1,6 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–3 and Checkpoint A done and merged; Task 4 is next (last updated 2026-12-26).
+Status: Tasks 1–3 merged; Tasks 4–6 and Checkpoint B done on `feat/classic-plus-checkpoint-b`, awaiting review; Task 7 is next (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -89,14 +89,14 @@ process clock calibration before application features depend on it. This is a
 bounded prerequisite, not a platform abstraction rewrite.
 
 **Acceptance criteria:**
-- [ ] A temporary C probe built against target system headers verifies `statvfs` size/alignment/field offsets and `_SC_CLK_TCK`; reproducible commands/results are recorded before native calls are trusted.
-- [ ] `platform.blood` uses the documented Blood C ABI and exact allowed symbols; tests check raw/conversion behavior, actual clock calibration and failure handling without guessing layout or 100 Hz.
-- [ ] `platform_tests.blood` and build prerequisites are wired in; no dependency/CLI/terminal ownership change or production C probe is introduced, and the old app still builds.
+- [x] A temporary C probe built against target system headers verifies `statvfs` size/alignment/field offsets and `_SC_CLK_TCK`; reproducible commands/results are recorded before native calls are trusted.
+- [x] `platform.blood` uses the documented Blood C ABI and exact allowed symbols; tests check raw/conversion behavior, actual clock calibration and failure handling without guessing layout or 100 Hz.
+- [x] `platform_tests.blood` and build prerequisites are wired in; no dependency/CLI/terminal ownership change or production C probe is introduced, and the old app still builds.
 
 **Verification:**
-- [ ] `.blood/bin/blood test platform_tests.blood` passes against probe/header evidence; a mismatch stops consumers instead of bypassing checks.
-- [ ] `make check` and `.blood/bin/blood build -o ./btop-blood` succeed.
-- [ ] Record the exact temporary probe build/run command and target ABI in `docs/classic-plus/validation.md`; no privilege escalation is needed.
+- [x] `.blood/bin/blood test platform_tests.blood` passes against probe/header evidence; a mismatch stops consumers instead of bypassing checks.
+- [x] `make check` and `.blood/bin/blood build -o ./btop-blood` succeed.
+- [x] Record the exact temporary probe build/run command and target ABI in `docs/classic-plus/validation.md`; no privilege escalation is needed.
 
 **Dependencies:** Task 3 (stable numeric/validity contracts).
 **Files likely touched:** `platform.blood`, `platform_tests.blood`, `package.blood`, `Makefile`, `docs/classic-plus/validation.md`.
@@ -108,14 +108,14 @@ bounded prerequisite, not a platform abstraction rewrite.
 interface and an independent selected-RX timeline, using the existing panel.
 
 **Acceptance criteria:**
-- [ ] Independent NIC records and elapsed-time rates pass ST-03, including the 3072-byte/1.5-second example, first observation and reset cases.
-- [ ] Auto selects eligible IPv4/IPv6 defaults or the deterministic up-interface fallback, with explicit no-interface state and validated route records (ST-04).
-- [ ] The panel labels the actual identity/rates/totals; Auto changes reset RX history/baselines, histories remain bounded and no aggregate fallback occurs.
+- [x] Independent NIC records and elapsed-time rates pass ST-03, including the 3072-byte/1.5-second example, first observation and reset cases.
+- [x] Auto selects eligible IPv4/IPv6 defaults or the deterministic up-interface fallback, with explicit no-interface state and validated route records (ST-04).
+- [x] The panel labels the actual identity/rates/totals; Auto changes reset RX history/baselines, histories remain bounded and no aggregate fallback occurs.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` covers two NICs, route ties/down links, IPv6-only fallback, identity replacement and gaps.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] `./btop-blood --once` shows one real interface or a clear unavailable state, never an unlabeled aggregate.
+- [x] `.blood/bin/blood test monitor_tests.blood` covers two NICs, route ties/down links, IPv6-only fallback, identity replacement and gaps.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] `./btop-blood --once` shows one real interface or a clear unavailable state, never an unlabeled aggregate.
 
 **Dependencies:** Task 3.
 **Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
@@ -127,14 +127,14 @@ interface and an independent selected-RX timeline, using the existing panel.
 picker, applies a manual pin or restores Auto, and returns to a usable monitor.
 
 **Acceptance criteria:**
-- [ ] Auto/current identity/link states are visible; Up/Down navigates, Enter applies, and Esc cancels without changing the prior choice.
-- [ ] Manual removal remains pinned/unavailable, returning to Auto re-evaluates, and a changing/empty candidate list keeps a safe draft highlight; history resets only when required.
-- [ ] Modal-first routing prevents background commands/navigation; Ctrl-C remains global and the footer explains how to close the picker.
+- [x] Auto/current identity/link states are visible; Up/Down navigates, Enter applies, and Esc cancels without changing the prior choice.
+- [x] Manual removal remains pinned/unavailable, returning to Auto re-evaluates, and a changing/empty candidate list keeps a safe draft highlight; history resets only when required.
+- [x] Modal-first routing prevents background commands/navigation; Ctrl-C remains global and the footer explains how to close the picker.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` exercises apply/cancel, removal, empty lists and background-key isolation.
-- [ ] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed.
-- [ ] In `make run`, open `i`, choose a real candidate, cancel a later change, and restore Auto without changing network settings.
+- [x] `.blood/bin/blood test monitor_tests.blood` exercises apply/cancel, removal, empty lists and background-key isolation.
+- [x] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed.
+- [x] In `make run`, open `i`, choose a real candidate, cancel a later change, and restore Auto without changing network settings.
 
 **Dependencies:** Task 5.
 **Files likely touched:** `main.blood`, `draw.blood`, `monitor_tests.blood`, `tests/pty_smoke.py`.
@@ -142,9 +142,19 @@ picker, applies a manual pin or restores Auto, and returns to a usable monitor.
 
 ## Checkpoint B: Native boundary and network — after Tasks 4–6
 
-- [ ] Full test/check/build gate passes; ABI evidence is available and no native-layout uncertainty is hidden.
-- [ ] Auto → manual → cancel → removed-interface fixture → Auto works, preserving source identity and honest history.
-- [ ] Record results and present the combined behavior for review; do not make unsupported ABI or route assumptions to proceed.
+- [x] Full test/check/build gate passes; ABI evidence is available and no native-layout uncertainty is hidden.
+- [x] Auto → manual → cancel → removed-interface fixture → Auto works, preserving source identity and honest history.
+- [x] Record results and present the combined behavior for review; do not make unsupported ABI or route assumptions to proceed.
+
+Results 2026-12-26: `make test` (42 Blood tests, PTY smoke including the picker),
+`make check` and a fresh build pass. ABI evidence is in
+`docs/classic-plus/validation.md` (local, x86-64 glibc only; field offsets checked
+by value comparison because Blood has no `offset_of`). In a 120×40 tmux session
+Auto showed the default-route interface, a manual pin, Esc cancel and return to
+Auto worked, the picker fit 80×24, Ctrl-C exited from it and the host's default
+route was unchanged. Interface removal and IPv6-only routing were checked with
+fixtures only. The RX history is collected but not plotted until Task 17. Branch
+`feat/classic-plus-checkpoint-b`; human review pending.
 
 ## Task 7: Root capacity
 

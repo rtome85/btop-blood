@@ -5,8 +5,8 @@ history and per-core meters, memory and swap, one network interface, and a
 scrollable process table, with a dark palette and rounded panels.
 
 The next version, `Classic+`, is being built in steps
-([progress](docs/tasks/todo.md)). Core measurements are done; the layout is
-still the initial one, and the additional controls and sensors shown in the
+([progress](docs/tasks/todo.md)). Core measurements and interface selection are
+done; the layout is still the initial one, and the additional controls and sensors shown in the
 Pen designs below are not implemented yet.
 
 ## Run
