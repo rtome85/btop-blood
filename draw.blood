@@ -40,15 +40,19 @@ pub fn amount(bytes: Option<u64>) -> str {
 // One decimal and a one-letter binary unit, for places too narrow for `human`.
 priv fn short(bytes: u64) -> str { human(bytes).replace(" KiB", "K").replace(" MiB", "M").replace(" GiB", "G").replace(" TiB", "T").replace(" B", "B") }
 
-// The process table's memory column: whole kibibytes and mebibytes, one decimal above.
-pub fn compact(bytes: u64) -> str {
+// The process table's memory column: whole kibibytes and mebibytes, one decimal above where
+// that fits in `width`, so the unit is never cut off.
+pub fn compact(bytes: u64, width: u64 = 8) -> str {
     let units = ["B", "K", "M", "G", "T"]
     let value = bytes.to_f64()
     let unit: u64 = 0
     while value >= 1024.0 && unit < 4 { value /= 1024.0; unit += 1 }
-    if unit < 3 { return "${value.to_u64()}${units[unit]}" }
-    let tenth = (value * 10.0).to_u64()
-    "${tenth / 10}.${tenth % 10}${units[unit]}"
+    if unit >= 3 {
+        let tenth = (value * 10.0).to_u64()
+        let exact = "${tenth / 10}.${tenth % 10}${units[unit]}"
+        if exact.len() <= width { return move exact }
+    }
+    "${value.to_u64()}${units[unit]}"
 }
 
 pub fn speed(rate: Option<u64>) -> str {
@@ -117,7 +121,9 @@ priv fn panel(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, title: str, 
     bold(mut g, x + 2, y, delta(w, 4), " $title ", color)
 }
 
-priv fn meter(mut g: terminal.Grid, x: u64, y: u64, width: u64, usage: u64, color: u32) {
+priv fn meter(mut g: terminal.Grid, x: u64, y: u64, width: u64, level: Option<u64>, color: u32) {
+    // An unknown reading has no meter: an empty one would pass for zero.
+    let .Some(usage) = level else { return }
     let filled = std.num.min(width, (width * std.num.min(1000, usage) + 500) / 1000)
     // A solid bar, centred in its row like the frame's where the terminal draws sextants, and a
     // lower half block elsewhere. `thin_tracks` thins the track where colour cannot set it apart.
@@ -340,8 +346,8 @@ priv fn gpu_strip(mut g: terminal.Grid, gpu: Option<Gpu>, x: u64, y: u64, width:
     let from = std.num.max(x + 21, x + 7 + name)
     let bar = std.num.min(17, delta(x + width, from + 2 + size))
     if bar < 4 { right(mut g, x, y, width, readings, GREEN); return }
-    let used: u64 = 0
-    if found.busy is .Value(tenths) { used = tenths.to_u64() }
+    let used: Option<u64> = .None
+    if found.busy is .Value(tenths) { used = .Some(tenths.to_u64()) }
     meter(mut g, from, y, bar, used, GREEN)
     text(mut g, from + bar + 2, y, size, readings, GREEN)
 }
@@ -361,12 +367,12 @@ priv fn core_grid(mut g: terminal.Grid, cpus: Vec<Cpu>, x: u64, y: u64, width: u
         text(mut g, cx, cy, 4, "C${core.id ?? i}", MUTED)
         if full {
             let bar = std.num.min(7, delta(cell, 9))
-            meter(mut g, cx + 4, cy, bar, core.usage ?? 0, PURPLE)
+            meter(mut g, cx + 4, cy, bar, core.usage, PURPLE)
             let share: str = "--"
             if core.usage is .Some(tenths) { share = "${(tenths + 5) / 10}%" }
             text(mut g, cx + 5 + bar, cy, 4, pad(share, 3), PURPLE)
         } else {
-            meter(mut g, cx + 4, cy, delta(cell, 12), core.usage ?? 0, PURPLE)
+            meter(mut g, cx + 4, cy, delta(cell, 12), core.usage, PURPLE)
             text(mut g, cx + delta(cell, 8), cy, 6, pad(reading(core.usage), 6), PURPLE)
         }
     }
@@ -410,7 +416,7 @@ priv fn rx_plot(mut g: terminal.Grid, s: State, full: bool, x: u64, y: u64, widt
     graph(mut g, x + left, y, rows, columns, ceiling, [PURPLE, RED], !s.basic)
     if unmeasured(columns) { text(mut g, x + left, y + rows - 1, width - left, "warming up", MUTED) }
     if full {
-        text(mut g, x, y, 4, compact(ceiling), MUTED)
+        text(mut g, x, y, 4, compact(ceiling, 4), MUTED)
         text(mut g, x + 1, y + rows - 1, 1, "0", MUTED)
         time_axis(mut g, x + left, y + rows, width - left)
         if width - left >= 18 { text(mut g, x + left + (width - left) / 2 - 1, y + rows, 2, "RX", RED) }
@@ -497,6 +503,13 @@ priv fn field(mut g: terminal.Grid, x: u64, y: u64, width: u64, label: str, valu
     text(mut g, x + 8, y, delta(width, 8), value, color)
 }
 
+// `used` of `total` in tenths of a percent, unknown when either is.
+priv fn portion(used: Option<u64>, total: Option<u64>) -> Option<u64> {
+    let .Some(part) = used else { return .None }
+    let .Some(whole) = total else { return .None }
+    .Some(ratio(part, whole))
+}
+
 priv fn swap_disabled(mem: Memory) -> bool {
     if mem.swap_total is .Some(size) { size == 0 } else { false }
 }
@@ -505,7 +518,9 @@ priv fn swap_disabled(mem: Memory) -> bool {
 priv fn pair(used: u64, total: u64, width: u64) -> str {
     let exact = "${short(used)}/${short(total)}"
     if width_of(exact) <= width { return move exact }
-    "${compact(used)}/${compact(total)}"
+    let near = "${compact(used)}/${compact(total)}"
+    if width_of(near) <= width { return move near }
+    "${compact(used, 0)}/${compact(total, 0)}"
 }
 
 priv fn swap_pair(mem: Memory, width: u64) -> str {
@@ -570,7 +585,7 @@ priv fn memory_full(mut g: terminal.Grid, s: State, box: Area) {
     bold(mut g, x + 8, title, half - 8, pad(human(mem.total), 9), INK)
     text(mut g, x, used, 7, "Used", MUTED)
     bold(mut g, x + 8, used, half - 8, pad(amount(mem.used), 9), GREEN)
-    meter(mut g, x, bar, half, ratio(mem.used ?? 0, mem.total), GREEN)
+    meter(mut g, x, bar, half, portion(mem.used, .Some(mem.total)), GREEN)
     field(mut g, x, avail, half, "Avail", pad(amount(mem.available), 9), INK)
     field(mut g, x, cache, half, "Cache", pad(amount(mem.cache), 9), MUTED)
     field(mut g, x, free, half, "Free", pad(amount(mem.free), 9), MUTED)
@@ -582,12 +597,12 @@ priv fn memory_full(mut g: terminal.Grid, s: State, box: Area) {
     text(mut g, right_x, used, 6, "/ root", MUTED)
     text(mut g, right_x + at, used, half - at, airy(root_pair(s.hw.root, half - at), half - at), INK)
     if s.hw.root is .Some(root) {
-        meter(mut g, right_x, bar, half, ratio(root.used, root.total), GREEN)
+        meter(mut g, right_x, bar, half, .Some(ratio(root.used, root.total)), GREEN)
     }
     text(mut g, right_x, avail, 6, "swap", MUTED)
     text(mut g, right_x + at, avail, half - at, airy(swap_pair(mem, half - at), half - at), INK)
     if !swap_disabled(mem) {
-        meter(mut g, right_x, cache, half, ratio(mem.swap_used ?? 0, mem.swap_total ?? 0), PURPLE)
+        meter(mut g, right_x, cache, half, portion(mem.swap_used, mem.swap_total), PURPLE)
     }
     if io.device == "" || io.reason != "" {
         text(mut g, right_x, free, half, "I/O N/A", MUTED)
@@ -607,7 +622,7 @@ priv fn memory_compact(mut g: terminal.Grid, s: State, box: Area) {
     let inner = box.w - 4
     let rows = box.h - 2
     text(mut g, x, y, inner, "RAM ${amount(mem.used)} / ${human(mem.total)}", INK)
-    meter(mut g, x, y + 1, inner, ratio(mem.used ?? 0, mem.total), GREEN)
+    meter(mut g, x, y + 1, inner, portion(mem.used, .Some(mem.total)), GREEN)
     let lines: Vec<str> = []
     lines.push("swap ${swap_pair(mem, inner - 5)}")
     lines.push("root ${root_pair(s.hw.root, inner - 5)}")
@@ -793,7 +808,7 @@ priv fn process_panel(mut g: terminal.Grid, s: State, at: Layout) {
         let cpu: str = "--"
         if p.cpu is .Some(tenths) { cpu = "${tenths / 10}.${tenths % 10}" }
         put(mut g, cpu_x, row, 7, pad(cpu, 7), name)
-        put(mut g, mem_x, row, 6, pad(compact(p.rss), 6), plain)
+        put(mut g, mem_x, row, 6, pad(compact(p.rss, 6), 6), plain)
     }
     // Which row is selected and which are on screen: inside the full panel with the keys that
     // act on the selection, else set into the bottom border.
