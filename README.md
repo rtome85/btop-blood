@@ -61,7 +61,10 @@ restores terminal settings on quit and termination signals.
   sampling while the clock and keys stay live.
 - Process CPU uses one core as 100%, so multithreaded processes may exceed 100%.
   PID start times prevent spikes from PID reuse. Resident memory uses the OS
-  page size. Exited, inaccessible, or malformed process entries are skipped.
+  page size. Exited, inaccessible, or malformed process entries are skipped, so
+  the count is of processes sampled, not of tasks or threads. The user column
+  (wider windows) is the effective user from `/etc/passwd`; other accounts show
+  their UID and `--` means it could not be read. No NSS or network lookup.
 - Memory used is total minus `MemAvailable`; cache is `Cached + SReclaimable -
   Shmem` and overlaps the other figures. Values use binary units.
 - Network shows one non-loopback interface, never a sum. Auto picks the up

@@ -271,8 +271,10 @@ priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h:
 priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
     let sorts = ["cpu", "memory", "name"]
     panel(mut g, x, y, w, h, "processes · ${s.data.procs.len()} · ${sorts[s.sort]} ↓${stale(s.data.procs_stale)}", GOLD)
-    let command_width = w - 35
+    let user_width: u64 = if w >= 56 { 10 } else { 0 }
+    let command_width = w - 35 - user_width
     text(mut g, x + 2, y + 1, w - 4, "    PID  COMMAND", MUTED)
+    if user_width > 0 { text(mut g, x + 11 + command_width, y + 1, user_width - 1, " USER", MUTED) }
     text(mut g, x + w - 23, y + 1, 21, " S    CPU%        MEM", MUTED)
     let count = process_capacity(g.rows)
     let start = std.num.min(s.offset, delta(s.data.procs.len(), count))
@@ -281,6 +283,10 @@ priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h:
         let row = y + 2 + i
         text(mut g, x + 2, row, 8, pad("${p.pid}", 7), MUTED)
         text(mut g, x + 11, row, command_width, p.name, if i == 0 { GREEN } else { INK })
+        if user_width > 0 {
+            let user = if p.user == "" { "--" } else { p.user.clone() }
+            text(mut g, x + 12 + command_width, row, user_width - 2, user, MUTED)
+        }
         text(mut g, x + w - 23, row, 21, " ${p.state} ${pad(reading(p.cpu), 7)} ${pad(human(p.rss), 9)}", INK)
     }
 }

@@ -413,3 +413,76 @@ test "resuming warms up instead of averaging the pause" {
         assert (state.data.rx_rate ?? 9) == 0
     }
 }
+
+priv const STAT: str = "42 (worker) S 7 1 1 0 -1 0 0 0 0 0 120 30 0 0 20 0 3 0 500 8192 4"
+
+test "process stat keeps parent and threads and rejects unusable fields" {
+    let .Some(proc) = parse_process(STAT, 16384) else { assert false; return }
+    assert (proc.ppid ?? 0) == 7 && (proc.threads ?? 0) == 3 && proc.rss == 65536
+    for bad in [
+        STAT.replace("8192 4", "8192 -4"), STAT.replace("8192 4", "8192"),
+        STAT.replace(" 120 ", " x "), STAT.replace(" 500 ", " 99999999999999999999 "),
+        STAT.replace("8192 4", "8192 18446744073709551615"), STAT.replace("42 (", "0 (")
+    ] {
+        assert parse_process(bad, 4096).is_none()
+    }
+    let .Some(odd) = parse_process(STAT.replace(" 7 1 1 ", " x 1 1 ").replace(" 3 0 500", " 0 0 500"), 4096) else { assert false; return }
+    assert odd.ppid.is_none() && odd.threads.is_none()
+}
+
+test "effective UID and local account names" {
+    assert (parse_uid("Name:\tx\nUid:\t1000\t0\t1000\t1000\n") ?? 9) == 0
+    assert parse_uid("Uid:\t1000\n").is_none() && parse_uid("Name:\tUid: 1 1 1 1\n").is_none()
+    let users = parse_passwd("root:x:0:0::/root:/bin/sh\ntoor:x:0:0::/root:/bin/sh\nbad line\n# c:x:5:5:::\nme:x:1000:1000:Me:/home/me:/bin/sh\n")
+    assert (users.lookup(0) ?? "") == "root" && (users.lookup(1000) ?? "") == "me"
+    assert users.lookup(5).is_none()
+}
+
+test "lifetime uses the real clock frequency and rejects raced values" {
+    assert (lifetime(1000, 2500, 250) ?? 0) == 990
+    assert (lifetime(10, 1099, 100) ?? 9) == 0
+    assert lifetime(10, 1100, 100).is_none()
+    assert lifetime(10, 0, 0).is_none()
+}
+
+test "rows carry users, unknowns and lifetime, and vanished processes are skipped" {
+    provide { std.sys.MemFs, Pages, Libc } {
+        for dir in ["/proc/42", "/proc/43", "/proc/44", "/proc/45", "/etc"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("/etc/passwd", "me:x:1000:1000::/home/me:/bin/sh\n")?
+        std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
+        std.sys.write_text("/proc/uptime", "5000.50 1.0\n")?
+        std.sys.write_text("/proc/stat", "cpu 100 0 0 100 0 0 0 0\ncpu0 50 0 0 50 0 0 0 0\ncpu1 50 0 0 50 0 0 0 0\n")?
+        std.sys.write_text("/proc/42/stat", STAT)?
+        std.sys.write_text("/proc/42/status", "Uid:\t1000\t1000\t1000\t1000\n")?
+        std.sys.write_text("/proc/43/stat", STAT.replace("42 (", "43 ("))?
+        std.sys.write_text("/proc/43/status", "Uid:\t61000\t61000\t61000\t61000\n")?
+        // Unreadable status keeps the row; a missing stat means the process is gone.
+        std.sys.write_text("/proc/44/stat", STAT.replace("42 (", "44 ("))?
+        let state = State {}
+        refresh(mut state)?
+        assert state.data.procs.len() == 3
+        std.sys.write_text("/proc/stat", "cpu 200 0 0 100 0 0 0 0\ncpu0 100 0 0 50 0 0 0 0\ncpu1 100 0 0 50 0 0 0 0\n")?
+        std.sys.write_text("/proc/42/stat", STAT.replace(" 120 30 ", " 220 30 "))?
+        refresh(mut state)?
+        for p in state.data.procs {
+            if p.pid == 42 {
+                // All of both cores for the whole interval.
+                assert p.user == "me" && (p.cpu ?? 0) == 2000 && p.age.is_some()
+            }
+            if p.pid == 43 { assert p.user == "61000" }
+            if p.pid == 44 { assert p.user == "" && p.uid.is_none() }
+        }
+    }
+}
+
+test "the User column appears where it fits" {
+    let state = fixture()
+    state.data.procs[0].user = "alice"
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+    draw(mut screen.grid, state)
+    let wide = grid_text(screen.grid)
+    assert wide.contains("USER") && wide.contains("alice") && wide.contains("16.0 KiB")
+    screen.fit(80, 24)
+    draw(mut screen.grid, state)
+    assert !grid_text(screen.grid).contains("alice")
+}
