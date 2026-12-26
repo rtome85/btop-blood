@@ -9,13 +9,18 @@ pub struct State {
     // The interface on screen and its download rate over time.
     pub shown: Option<NicId> = .None, pub rx_history: Vec<Point> = [],
     pub host: str = "localhost", pub model: str = "CPU", pub sort: u64 = 0,
-    pub offset: u64 = 0, pub paused: bool = false, pub mode: Mode = .Normal,
+    pub paused: bool = false, pub mode: Mode = .Normal,
+    // The process the user moved to as `(pid, start ticks)`, the highlighted row and the first
+    // row on screen. Until the user moves, nothing is held and the highlight stays on top.
+    pub selected: Option<(u64, u64)> = .None, pub rank: u64 = 0, pub offset: u64 = 0,
     // A manually chosen interface; absent means Auto.
     pub pinned: Option<NicId> = .None,
     // The picker's highlight: `draft` is the interface on `row`, absent on the Auto row.
     pub draft: Option<NicId> = .None, pub row: u64 = 0,
     pub rebase: bool = false, pub clock: str = "",
-    pub hw: Hardware = Hardware {}
+    pub hw: Hardware = Hardware {},
+    // Read once, on the first refresh.
+    pub users: Option<Map<u64, str>> = .None
 }
 
 pub fn refresh(mut state: State) needs { std.sys.Fs, Pages, Libc } fails { std.Malformed } {
@@ -29,7 +34,13 @@ pub fn refresh(mut state: State) needs { std.sys.Fs, Pages, Libc } fails { std.M
     record(mut state.rx_history, state.data.at, traffic.rx_rate)
     state.hw = collect(state.hw, std.perf.now_ns(), state.rebase)
     state.rebase = false
+    if state.users.is_none() { state.users = .Some(read_users()) }
+    // Stale rows were described when they were sampled.
+    if !state.data.procs_stale {
+        if state.users is .Some(users) { describe(mut state.data, users, clock_ticks()) }
+    }
     sort_processes(mut state.data, state.sort)
+    keep_selection(mut state)
     let usage: Option<u64> = if state.data.cpu_stale { .None } else { state.data.cpus[0].usage }
     record(mut state.history, state.data.at, usage)
     if state.mode is .Picker { keep_highlight(mut state) }
@@ -37,6 +48,31 @@ pub fn refresh(mut state: State) needs { std.sys.Fs, Pages, Libc } fails { std.M
 
 priv fn wanted(pinned: Option<NicId>, auto: Option<NicId>) -> Option<NicId> {
     if pinned is .Some(id) { .Some(id.clone()) } else { auto.clone() }
+}
+
+priv fn select(mut state: State, rank: u64) {
+    if state.data.procs.is_empty() {
+        state.selected = .None
+        state.rank = 0
+        return
+    }
+    state.rank = std.num.min(rank, state.data.procs.len() - 1)
+    state.selected = .Some((state.data.procs[state.rank].pid, state.data.procs[state.rank].started))
+}
+
+// Follows the selected process to its new row. If it is gone, takes whatever now holds its row.
+priv fn keep_selection(mut state: State) {
+    let .Some(key) = state.selected else { state.rank = 0; return }
+    let rank = state.rank
+    for i in 0..state.data.procs.len() {
+        if state.data.procs[i].pid == key.0 && state.data.procs[i].started == key.1 { rank = i; break }
+    }
+    select(mut state, rank)
+}
+
+// Scrolls only as far as needed to show the selection; `visible` is zero with no table on screen.
+pub fn settle(mut state: State, visible: u64) {
+    if visible > 0 { state.offset = viewport(state.offset, state.rank, state.data.procs.len(), visible) }
 }
 
 // Rows are Auto followed by the interfaces.
@@ -93,7 +129,6 @@ priv fn wall_clock() -> str needs { std.sys.Clock } {
 }
 
 pub fn handle(mut state: State, ev: terminal.Event, visible_rows: u64) -> bool {
-    state.offset = std.num.min(state.offset, delta(state.data.procs.len(), visible_rows))
     if ev is .Key { code, mods, kind, .. } {
         if kind == terminal.KEY_RELEASE { return false }
         if code == 'c' && (mods & terminal.MOD_CTRL) != 0 { return true }
@@ -107,12 +142,16 @@ pub fn handle(mut state: State, ev: terminal.Event, visible_rows: u64) -> bool {
         }
         if ev.types('?') { state.mode = if state.mode is .Help { .Normal } else { .Help } }
         if code == terminal.KEY_ESCAPE { state.mode = .Normal }
-        if ev.types('c') { state.sort = 0; state.offset = 0 }
-        if ev.types('m') { state.sort = 1; state.offset = 0 }
-        if ev.types('n') { state.sort = 2; state.offset = 0 }
-        if code == terminal.KEY_DOWN || ev.types('j') { state.offset = std.num.min(state.offset + 1, delta(state.data.procs.len(), visible_rows)) }
-        if code == terminal.KEY_UP || ev.types('k') { state.offset = delta(state.offset, 1) }
+        if ev.types('c') { state.sort = 0 }
+        if ev.types('m') { state.sort = 1 }
+        if ev.types('n') { state.sort = 2 }
         sort_processes(mut state.data, state.sort)
+        keep_selection(mut state)
+        if visible_rows > 0 {
+            if code == terminal.KEY_DOWN || ev.types('j') { select(mut state, state.rank + 1) }
+            if code == terminal.KEY_UP || ev.types('k') { select(mut state, delta(state.rank, 1)) }
+        }
+        settle(mut state, visible_rows)
     }
     false
 }
@@ -125,7 +164,7 @@ pub fn main() -> u8 {
             return 1
         }
         if args.len() == 1 && args[0] == "--help" {
-            std.sys.Stdio.eprintln("btop-blood [--once | --help]\nq quit · space pause · c/m/n sort · j/k or arrows scroll · i interface · ? help")
+            std.sys.Stdio.eprintln("btop-blood [--once | --help]\nq quit · space pause · c/m/n sort · j/k or arrows select · i interface · ? help")
             return 0
         }
         let state = State {}
@@ -177,6 +216,7 @@ pub fn main() -> u8 {
                 due = now + 1_000_000_000
             }
             state.clock = wall_clock()
+            settle(mut state, table_rows(screen.grid.cols, screen.grid.rows))
             draw(mut screen.grid, state)
             revision += 1
             let bytes = screen.present(revision)
@@ -189,7 +229,7 @@ pub fn main() -> u8 {
             loop {
                 let ev = screen.read_event(buffer[0..count.to_u64()])
                 if ev is .None { break }
-                if handle(mut state, ev, process_capacity(screen.grid.rows)) { return 0 }
+                if handle(mut state, ev, table_rows(screen.grid.cols, screen.grid.rows)) { return 0 }
             }
             // Resuming takes a new baseline at once instead of at the next tick.
             if state.rebase && !state.paused { due = 0 }

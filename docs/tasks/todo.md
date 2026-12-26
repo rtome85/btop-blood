@@ -1,6 +1,6 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–9 and Checkpoints A–C done and merged; Task 10 is next (last updated 2026-12-26).
+Status: Tasks 1–12 and Checkpoints A–D done; A–C merged, D not yet merged; Task 13 is next (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -242,14 +242,14 @@ rows, including at 80×24. Merged into `main` in
 readouts using the same discovered hardware data path.
 
 **Acceptance criteria:**
-- [ ] Online per-CPU frequency uses the specified preferred/fallback sources, one contribution per CPU, correct unit conversion and estimated/coverage metadata.
-- [ ] k10temp discovery preserves Tdie/Tctl labels; AMD APU power is labelled SoC, and absent CPU-only watts remain N/A rather than inferred or double-counted.
-- [ ] Bad/oversized/faulted/unreadable scalar data cannot produce valid zero or pollute another sensor; readout space and short reasons remain safe.
+- [x] Online per-CPU frequency uses the specified preferred/fallback sources, one contribution per CPU, correct unit conversion and estimated/coverage metadata.
+- [x] k10temp discovery preserves Tdie/Tctl labels; AMD APU power is labelled SoC, and absent CPU-only watts remain N/A rather than inferred or double-counted.
+- [x] Bad/oversized/faulted/unreadable scalar data cannot produce valid zero or pollute another sensor; readout space and short reasons remain safe.
 
 **Verification:**
-- [ ] `.blood/bin/blood test hardware_tests.blood` covers HW-02's conversions, source preference, partial coverage and sensor-fault cases.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] Review `make run` on the normal-user AMD machine and record the precise labels and missing fields for later HW-06 validation.
+- [x] `.blood/bin/blood test hardware_tests.blood` covers HW-02's conversions, source preference, partial coverage and sensor-fault cases.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] Review `make run` on the normal-user AMD machine and record the precise labels and missing fields for later HW-06 validation.
 
 **Dependencies:** Task 9 (shared discovery identity contract).
 **Files likely touched:** `hardware.blood`, `hardware_tests.blood`, `main.blood`, `draw.blood`.
@@ -261,14 +261,14 @@ readouts using the same discovered hardware data path.
 useful when optional UID/status data is unavailable.
 
 **Acceptance criteria:**
-- [ ] Validated `(pid,start_ticks)` rows include optional effective UID/user, PPID, threads and correctly calibrated lifetime; local passwd fallback is numeric and never invokes network/NSS lookup.
-- [ ] Process CPU uses verified aggregate delta/online population, multiplies before rounding, allows >100%, and becomes warming on PID reuse, hotplug or invalid intervals; RSS uses the real page size.
-- [ ] The current table displays User where space permits and distinguishes unknown values; row counts mean sampled processes, and read/exit races cannot stop the monitor.
+- [x] Validated `(pid,start_ticks)` rows include optional effective UID/user, PPID, threads and correctly calibrated lifetime; local passwd fallback is numeric and never invokes network/NSS lookup.
+- [x] Process CPU uses verified aggregate delta/online population, multiplies before rounding, allows >100%, and becomes warming on PID reuse, hotplug or invalid intervals; RSS uses the real page size.
+- [x] The current table displays User where space permits and distinguishes unknown values; row counts mean sampled processes, and read/exit races cannot stop the monitor.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` covers PB-01, non-100 Hz lifetime, hostile/truncated stat/status, negative RSS, missing users and disappeared processes.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] `./btop-blood --once` shows consistent CPU/RSS/user semantics without command arguments or invented identities.
+- [x] `.blood/bin/blood test monitor_tests.blood` covers PB-01, non-100 Hz lifetime, hostile/truncated stat/status, negative RSS, missing users and disappeared processes.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] `./btop-blood --once` shows consistent CPU/RSS/user semantics without command arguments or invented identities.
 
 **Dependencies:** Tasks 1–4, 6; execute after Task 10 in the default order.
 **Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
@@ -280,14 +280,14 @@ useful when optional UID/status data is unavailable.
 viewport that stays attached to its identity across live reordering.
 
 **Acceptance criteria:**
-- [ ] CPU/memory/name sorting, unknown-value placement and numeric PID ties are deterministic; selection stays with its identity rather than a row index.
-- [ ] Up/Down/j/k moves one selection without wrap and scrolls only to keep it visible; repeated Down at the final page then Up moves immediately.
-- [ ] Refresh/list shrink/exit/resize chooses the specified neighboring rank or clears an empty list; selected highlight and range/count are accurate.
+- [x] CPU/memory/name sorting, unknown-value placement and numeric PID ties are deterministic; selection stays with its identity rather than a row index.
+- [x] Up/Down/j/k moves one selection without wrap and scrolls only to keep it visible; repeated Down at the final page then Up moves immediately.
+- [x] Refresh/list shrink/exit/resize chooses the specified neighboring rank or clears an empty list; selected highlight and range/count are accurate.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` covers reorder, PID replacement, empty/shrinking lists, last-page navigation and resized capacity.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] In `make run`, watch the selected identity while changing c/m/n and navigating beyond one page.
+- [x] `.blood/bin/blood test monitor_tests.blood` covers reorder, PID replacement, empty/shrinking lists, last-page navigation and resized capacity.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] In `make run`, watch the selected identity while changing c/m/n and navigating beyond one page.
 
 **Dependencies:** Task 11.
 **Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
@@ -295,9 +295,22 @@ viewport that stays attached to its identity across live reordering.
 
 ## Checkpoint D: Sensors and useful process rows — after Tasks 10–12
 
-- [ ] Full test/check/build gate passes; CPU/SoC/Tctl/source labels match verified data scope.
-- [ ] Process identities, sorts, visible selection and viewport work through reordering/exit without losing ordinary terminal controls.
-- [ ] Present the working monitor and record remaining unavailable sensors; do not expand vendor support to conceal N/A.
+- [x] Full test/check/build gate passes; CPU/SoC/Tctl/source labels match verified data scope.
+- [x] Process identities, sorts, visible selection and viewport work through reordering/exit without losing ordinary terminal controls.
+- [x] Present the working monitor and record remaining unavailable sensors; do not expand vendor support to conceal N/A.
+
+Results 2026-12-26: `make test` (79 Blood tests, PTY smoke), `make check` and a
+fresh build pass. On the primary machine as a normal user, `Tctl` and SoC power
+matched their sysfs sources. CPU clock is always marked estimated there
+(`cpuinfo_cur_freq` does not exist), there is no `Tdie` and no CPU-only watts. In
+a private tmux session the selection stayed on one process through `c`/`m`/`n`
+and paging, and moved to a neighbouring row when it exited. Sensor faults,
+discrete-GPU power and a missing `k10temp` were checked with fixtures only.
+
+Changed after review on 2026-12-26: the spec's first-row selection made an
+untouched list follow that process away from the top consumers (seen at rows
+411–417 of 581). The highlight now stays on the top row until Up or Down is
+pressed, and holds the selected identity from then on.
 
 ## Task 13: Filter editor
 

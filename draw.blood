@@ -56,8 +56,14 @@ pub fn pad(s: str, width: u64) -> str {
     move out
 }
 
-priv fn pen(color: u32) -> terminal.Style {
-    terminal.style_fg_bg(terminal.hex_color(color), terminal.hex_color(BG))
+priv fn ink(color: u32, ground: u32) -> terminal.Style {
+    terminal.style_fg_bg(terminal.hex_color(color), terminal.hex_color(ground))
+}
+
+priv fn pen(color: u32) -> terminal.Style { ink(color, BG) }
+
+priv fn put(mut g: terminal.Grid, x: u64, y: u64, width: u64, s: str, style: terminal.Style) {
+    let _ = terminal.put_str_clipped(mut g, x, y, width, s, style)
 }
 
 priv fn text(mut g: terminal.Grid, x: u64, y: u64, width: u64, s: str, color: u32) {
@@ -123,6 +129,48 @@ pub fn gpu_line(gpu: Option<Gpu>, width: u64) -> str {
     "GPU $busy ${if short == "N/A" { "VRAM N/A" } else { short }} $temp"
 }
 
+priv fn hertz(frequency: Option<Frequency>) -> str {
+    let .Some(found) = frequency else { return "freq N/A" }
+    let hundredths = found.hz / 10000000
+    let mark = if found.estimated { "~" } else { "" }
+    "$mark${hundredths / 100}.${hundredths % 100 / 10}${hundredths % 10} GHz"
+}
+
+priv fn cpu_degrees(temp: Option<CpuTemp>) -> str {
+    let .Some(found) = temp else { return "temp N/A" }
+    "${found.label} ${degrees(found.value)}"
+}
+
+// Watts for the whole SoC; there is no CPU-only source.
+priv fn soc_power(gpu: Option<Gpu>) -> str {
+    let .Some(found) = gpu else { return "power N/A" }
+    match found.soc {
+        .Value(micro) => {
+            let tenths = micro / 100000
+            "SoC ${tenths / 10}.${tenths % 10} W"
+        }
+        .Missing => "power N/A",
+        _ => "SoC N/A"
+    }
+}
+
+// Clock, temperature and power, tightened to fit so no unit is cut off.
+pub fn cpu_line(hw: Hardware, width: u64) -> str {
+    let clock = hertz(hw.frequency)
+    let temp = cpu_degrees(hw.cpu_temp)
+    let watts = soc_power(hw.gpu)
+    let long = "$clock  $temp  $watts"
+    if std.text.str_width(long) <= width { return move long }
+    "${clock.replace(" GHz", "GHz")} $temp ${watts.replace(" W", "W")}"
+}
+
+priv fn cpu_sources(hw: Hardware) -> str {
+    let clock = if hw.frequency is .Some(found) { "${found.readable}/${found.online}" } else { "none" }
+    let temp = if hw.cpu_temp is .Some(found) { "${found.label} ${source(found.value)}" } else { "no k10temp" }
+    let soc = if hw.gpu is .Some(gpu) { source(gpu.soc) } else { "missing" }
+    "CPU: clocks $clock · $temp · SoC power $soc"
+}
+
 priv fn source(reading: Gauge) -> str {
     match reading {
         .Value(_) => "ok",
@@ -146,9 +194,10 @@ priv fn cpu_panel(mut g: terminal.Grid, s: State, h: u64) {
     let device = if s.hw.gpu is .Some(gpu) { " · ${gpu.name}" } else { "" }
     panel(mut g, 1, 2, w - 2, h, "cpu · ${delta(s.data.cpus.len(), 1)} logical${stale(s.data.cpu_stale)}$device", CYAN)
     text(mut g, 4, 3, split - 7, s.model, INK)
-    text(mut g, 4, 4, split - 7, gpu_line(s.hw.gpu, split - 7), PURPLE)
-    text(mut g, 4, 5, split - 8, "TOTAL  ${reading(usage)}", CYAN)
-    meter(mut g, 4, 6, split - 8, usage ?? 0, CYAN)
+    text(mut g, 4, 4, split - 7, cpu_line(s.hw, split - 7), INK)
+    text(mut g, 4, 5, split - 7, gpu_line(s.hw.gpu, split - 7), PURPLE)
+    text(mut g, 4, 6, 14, "TOTAL  ${reading(usage)}", CYAN)
+    meter(mut g, 19, 6, split - 23, usage ?? 0, CYAN)
     graph(mut g, 4, 7, split - 8, h - 6, s.history)
     let cores = delta(s.data.cpus.len(), 1)
     let visible = std.num.min(cores, (h - 3) * 2)
@@ -228,18 +277,38 @@ priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h:
 priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
     let sorts = ["cpu", "memory", "name"]
     panel(mut g, x, y, w, h, "processes · ${s.data.procs.len()} · ${sorts[s.sort]} ↓${stale(s.data.procs_stale)}", GOLD)
-    let command_width = w - 35
+    let user_width: u64 = if w >= 56 { 10 } else { 0 }
+    let command_width = w - 35 - user_width
     text(mut g, x + 2, y + 1, w - 4, "    PID  COMMAND", MUTED)
+    if user_width > 0 { text(mut g, x + 11 + command_width, y + 1, user_width - 1, " USER", MUTED) }
     text(mut g, x + w - 23, y + 1, 21, " S    CPU%        MEM", MUTED)
     let count = process_capacity(g.rows)
-    let start = std.num.min(s.offset, delta(s.data.procs.len(), count))
-    for i in 0..std.num.min(count, delta(s.data.procs.len(), start)) {
-        let p = s.data.procs[start + i]
-        let row = y + 2 + i
-        text(mut g, x + 2, row, 8, pad("${p.pid}", 7), MUTED)
-        text(mut g, x + 11, row, command_width, p.name, if i == 0 { GREEN } else { INK })
-        text(mut g, x + w - 23, row, 21, " ${p.state} ${pad(reading(p.cpu), 7)} ${pad(human(p.rss), 9)}", INK)
+    let total = s.data.procs.len()
+    if total == 0 { return }
+    let rank = std.num.min(s.rank, total - 1)
+    let start = viewport(s.offset, rank, total, count)
+    let end = std.num.min(total, start + count)
+    for i in start..end {
+        let p = s.data.procs[i]
+        let row = y + 2 + i - start
+        let chosen = i == rank
+        let ground = if chosen { SELECTED } else { BG }
+        if chosen {
+            terminal.clear_rect(mut g, terminal.rect(x + 1, row, w - 2, 1), ink(INK, ground))
+            put(mut g, x + 1, row, 1, "›", ink(GREEN, ground))
+        }
+        put(mut g, x + 2, row, 8, pad("${p.pid}", 7), ink(if chosen { INK } else { MUTED }, ground))
+        put(mut g, x + 11, row, command_width, p.name, ink(if chosen { GREEN } else { INK }, ground))
+        if user_width > 0 {
+            let user = if p.user == "" { "--" } else { p.user.clone() }
+            put(mut g, x + 12 + command_width, row, user_width - 2, user, ink(if chosen { INK } else { MUTED }, ground))
+        }
+        put(mut g, x + w - 23, row, 21, " ${p.state} ${pad(reading(p.cpu), 7)} ${pad(human(p.rss), 9)}", ink(INK, ground))
     }
+    // Which row is selected and which are on screen, set into the bottom border.
+    let range = " ${rank + 1} of $total · rows ${start + 1}-$end "
+    let width = std.text.str_width(range)
+    if width + 4 <= w { text(mut g, x + w - 2 - width, y + h - 1, width, range, GOLD) }
 }
 
 priv fn link_state(up: Option<bool>) -> str {
@@ -289,10 +358,15 @@ pub fn process_capacity(rows: u64) -> u64 {
     delta(rows, std.num.clamp(rows / 3, 8, 14) + 9)
 }
 
+// Process rows on screen; none behind the resize prompt.
+pub fn table_rows(cols: u64, rows: u64) -> u64 {
+    if cols < 80 || rows < 24 { 0 } else { process_capacity(rows) }
+}
+
 pub fn draw(mut g: terminal.Grid, s: State) {
     terminal.clear(mut g)
     terminal.clear_rect(mut g, terminal.rect(0, 0, g.cols, g.rows), pen(INK))
-    if g.cols < 80 || g.rows < 24 {
+    if table_rows(g.cols, g.rows) == 0 {
         text(mut g, 1, 1, delta(g.cols, 2), "btop / blood", CYAN)
         // The picker consumes q.
         let quit = if s.mode is .Picker { "Ctrl-C" } else { "q" }
@@ -320,18 +394,19 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     let hints = if s.mode is .Picker {
         "↑↓ choose  Enter apply  Esc cancel  Ctrl-C quit"
     } else {
-        "q quit  space pause  c/m/n sort  ↑↓ scroll  i interface  ? help"
+        "q quit  space pause  c/m/n sort  ↑↓ select  i interface  ? help"
     }
     text(mut g, 3, g.rows - 2, g.cols - 6, hints, MUTED)
     text(mut g, 3, g.rows - 1, g.cols - 6, load_reading(s.data.load), MUTED)
     if s.mode is .Picker { picker(mut g, s) }
     if s.mode is .Help {
         let x = (g.cols - 62) / 2
-        let y0 = (g.rows - 14) / 2
-        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 14), pen(INK))
-        panel(mut g, x, y0, 62, 14, "keys & metrics", CYAN)
-        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Scroll the process list", "i             Choose the network interface", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "Read-only Linux /proc monitor. No process control."]
+        let y0 = (g.rows - 16) / 2
+        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 16), pen(INK))
+        panel(mut g, x, y0, 62, 16, "keys & metrics", CYAN)
+        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Select a process", "i             Choose the network interface", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "~ marks a requested clock. SoC power includes the CPU.", "Read-only Linux /proc monitor. No process control."]
         for i in 0..lines.len() { text(mut g, x + 2, y0 + 1 + i, 58, lines[i], if i < 6 { INK } else { MUTED }) }
-        text(mut g, x + 2, y0 + 1 + lines.len(), 58, gpu_sources(s.hw.gpu), MUTED)
+        text(mut g, x + 2, y0 + 1 + lines.len(), 58, cpu_sources(s.hw), MUTED)
+        text(mut g, x + 2, y0 + 2 + lines.len(), 58, gpu_sources(s.hw.gpu), MUTED)
     }
 }

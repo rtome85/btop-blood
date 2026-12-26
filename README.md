@@ -1,13 +1,13 @@
 # btop / blood
 
 A btop-inspired, read-only Linux system monitor written in Blood. Live CPU
-history and per-core meters, AMD GPU readings, memory and swap, the root
+history and per-core meters, AMD CPU sensors and GPU readings, memory and swap, the root
 filesystem, one network interface, and a scrollable process table, with a dark palette and rounded panels.
 
 The next version, `Classic+`, is being built in steps
 ([progress](docs/tasks/todo.md)). Core measurements, interface selection, the root
-filesystem and the AMD GPU are done; the layout is still the initial one, and the
-remaining controls and sensors shown in the Pen designs below are not implemented
+filesystem, the AMD GPU, CPU sensors and process selection are done; the layout is still the initial one, and the
+remaining controls shown in the Pen designs below are not implemented
 yet.
 
 ## Run
@@ -44,7 +44,7 @@ restores terminal settings on quit and termination signals.
 | `q`, Ctrl-C | Quit |
 | Space | Pause or resume sampling |
 | `c` / `m` / `n` | Sort processes by CPU / resident memory / name |
-| ↑ / ↓, `k` / `j` | Scroll processes |
+| ↑ / ↓, `k` / `j` | Move the process selection |
 | `i` | Choose the network interface: ↑ / ↓, Enter apply, Esc cancel |
 | `?` | Toggle help |
 | Esc | Close help or the interface picker |
@@ -61,7 +61,14 @@ restores terminal settings on quit and termination signals.
   sampling while the clock and keys stay live.
 - Process CPU uses one core as 100%, so multithreaded processes may exceed 100%.
   PID start times prevent spikes from PID reuse. Resident memory uses the OS
-  page size. Exited, inaccessible, or malformed process entries are skipped.
+  page size. Exited, inaccessible, or malformed process entries are skipped, so
+  the count is of processes sampled, not of tasks or threads. The user column
+  (wider windows) is the effective user from `/etc/passwd`; other accounts show
+  their UID and `--` means it could not be read. No NSS or network lookup.
+- The highlight stays on the top row until you press ↑ or ↓. From then on it
+  stays on that process, not its row: the list scrolls to keep it visible as the
+  order changes, and takes the same row if the process exits. Processes without a
+  CPU reading sort last.
 - Memory used is total minus `MemAvailable`; cache is `Cached + SReclaimable -
   Shmem` and overlaps the other figures. Values use binary units.
 - Network shows one non-loopback interface, never a sum. Auto picks the up
@@ -75,6 +82,10 @@ restores terminal settings on quit and termination signals.
   block device behind `/` (the mapper device for an encrypted root, the sole
   member for btrfs). Overlay, tmpfs, network and multi-device roots show
   `I/O N/A`. Windows under 29 rows omit both.
+- CPU clock is the mean of the online CPUs' CPUFreq readings; `~` marks one that
+  includes the governor's requested frequency. Temperature is `k10temp`, labelled
+  `Tdie` or `Tctl` as the driver reports it. Power is shown only on an APU, as
+  `SoC`, because it covers the CPU and GPU together; there is no CPU-only figure.
 - The GPU is one `amdgpu` device: the boot display, else the lowest PCI address.
   VRAM is the driver's reported figure, without shared (GTT) memory. Anything
   unreadable shows `N/A`; `?` says why. Other vendors are not read.
@@ -90,8 +101,8 @@ make check
 ```
 
 Blood tests cover parsing, CPU accounting, PID reuse, memory, interface counters
-and Auto selection, the interface picker, the libc boundary, root filesystem and
-GPU discovery, keyboard handling,
+and Auto selection, the interface picker, the libc boundary, root filesystem,
+GPU and CPU sensor discovery, process users and selection, keyboard handling,
 sorting, and rendering at several sizes. The Python PTY test checks raw mode,
 resizing, pause/help/picker, and restoration after `q`, Ctrl-C, and SIGTERM.
 `make check` runs Blood check and lint.
@@ -138,13 +149,12 @@ on the btop reference. [Compare them in the PDF](design-previews/comparison.pdf)
 | Signal | Larger history graphs, hardware rail, top-process summary | [PNG](design-previews/signal.png) |
 | Process Lab | Process workspace with a selected-process inspector | [PNG](design-previews/process-lab.png) |
 
-These are static concepts with illustrative telemetry. CPU temperature,
-frequency and power, filtering, row selection, tree mode, and the inspector shown in the
+These are static concepts with illustrative telemetry. Filtering, tree mode, and the inspector shown in the
 designs are future work. The executable currently supports the keys documented
 above, and no design direction has been implemented yet.
 
 ## Limitations
 
-This version omits CPU sensors, other disks and GPUs, filtering, and process
+This version omits other disks and GPUs, filtering, and process
 control.
 Blood is pre-alpha; compiler compatibility may change before 1.0.

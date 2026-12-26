@@ -149,10 +149,17 @@ test "scrolling stops at the last page and moves up immediately" {
     let visible = process_capacity(40)
     assert visible == 18
     for _ in 0..100 { let _ = handle(mut state, .Key { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS }, visible) }
-    assert state.offset == 13
-    state.offset = 30
+    assert state.rank == 30 && state.offset == 13
     let _ = handle(mut state, .Key { code: terminal.KEY_UP, mods: 0, kind: terminal.KEY_PRESS }, visible)
-    assert state.offset == 12
+    assert state.rank == 29 && state.offset == 13
+    // A shorter window keeps the selection on screen; the resize prompt moves nothing.
+    settle(mut state, 4)
+    assert state.offset == 26
+    settle(mut state, 0)
+    let _ = handle(mut state, .Key { code: terminal.KEY_UP, mods: 0, kind: terminal.KEY_PRESS }, 0)
+    assert state.rank == 29 && state.offset == 26
+    settle(mut state, visible)
+    assert state.offset == 13
 }
 
 
@@ -412,4 +419,171 @@ test "resuming warms up instead of averaging the pause" {
         assert (state.data.cpus[0].usage ?? 0) == 500
         assert (state.data.rx_rate ?? 9) == 0
     }
+}
+
+priv const STAT: str = "42 (worker) S 7 1 1 0 -1 0 0 0 0 0 120 30 0 0 20 0 3 0 500 8192 4"
+
+test "process stat keeps parent and threads and rejects unusable fields" {
+    let .Some(proc) = parse_process(STAT, 16384) else { assert false; return }
+    assert (proc.ppid ?? 0) == 7 && (proc.threads ?? 0) == 3 && proc.rss == 65536
+    for bad in [
+        STAT.replace("8192 4", "8192 -4"), STAT.replace("8192 4", "8192"),
+        STAT.replace(" 120 ", " x "), STAT.replace(" 500 ", " 99999999999999999999 "),
+        STAT.replace("8192 4", "8192 18446744073709551615"), STAT.replace("42 (", "0 (")
+    ] {
+        assert parse_process(bad, 4096).is_none()
+    }
+    let .Some(odd) = parse_process(STAT.replace(" 7 1 1 ", " x 1 1 ").replace(" 3 0 500", " 0 0 500"), 4096) else { assert false; return }
+    assert odd.ppid.is_none() && odd.threads.is_none()
+}
+
+test "effective UID and local account names" {
+    assert (parse_uid("Name:\tx\nUid:\t1000\t0\t1000\t1000\n") ?? 9) == 0
+    assert parse_uid("Uid:\t1000\n").is_none() && parse_uid("Name:\tUid: 1 1 1 1\n").is_none()
+    let users = parse_passwd("root:x:0:0::/root:/bin/sh\ntoor:x:0:0::/root:/bin/sh\nbad line\n# c:x:5:5:::\nme:x:1000:1000:Me:/home/me:/bin/sh\n")
+    assert (users.lookup(0) ?? "") == "root" && (users.lookup(1000) ?? "") == "me"
+    assert users.lookup(5).is_none()
+}
+
+test "lifetime uses the real clock frequency and rejects raced values" {
+    assert (lifetime(1000, 2500, 250) ?? 0) == 990
+    assert (lifetime(10, 1099, 100) ?? 9) == 0
+    assert lifetime(10, 1100, 100).is_none()
+    assert lifetime(10, 0, 0).is_none()
+}
+
+test "rows carry users, unknowns and lifetime, and vanished processes are skipped" {
+    provide { std.sys.MemFs, Pages, Libc } {
+        for dir in ["/proc/42", "/proc/43", "/proc/44", "/proc/45", "/etc"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("/etc/passwd", "me:x:1000:1000::/home/me:/bin/sh\n")?
+        std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
+        std.sys.write_text("/proc/uptime", "5000.50 1.0\n")?
+        std.sys.write_text("/proc/stat", "cpu 100 0 0 100 0 0 0 0\ncpu0 50 0 0 50 0 0 0 0\ncpu1 50 0 0 50 0 0 0 0\n")?
+        std.sys.write_text("/proc/42/stat", STAT)?
+        std.sys.write_text("/proc/42/status", "Uid:\t1000\t1000\t1000\t1000\n")?
+        std.sys.write_text("/proc/43/stat", STAT.replace("42 (", "43 ("))?
+        std.sys.write_text("/proc/43/status", "Uid:\t61000\t61000\t61000\t61000\n")?
+        // Unreadable status keeps the row; a missing stat means the process is gone.
+        std.sys.write_text("/proc/44/stat", STAT.replace("42 (", "44 ("))?
+        let state = State {}
+        refresh(mut state)?
+        assert state.data.procs.len() == 3
+        std.sys.write_text("/proc/stat", "cpu 200 0 0 100 0 0 0 0\ncpu0 100 0 0 50 0 0 0 0\ncpu1 100 0 0 50 0 0 0 0\n")?
+        std.sys.write_text("/proc/42/stat", STAT.replace(" 120 30 ", " 220 30 "))?
+        refresh(mut state)?
+        for p in state.data.procs {
+            if p.pid == 42 {
+                // All of both cores for the whole interval.
+                assert p.user == "me" && (p.cpu ?? 0) == 2000 && p.age.is_some()
+            }
+            if p.pid == 43 { assert p.user == "61000" }
+            if p.pid == 44 { assert p.user == "" && p.uid.is_none() }
+        }
+        // A core going away changes what the aggregate counts, so process CPU warms up again.
+        std.sys.write_text("/proc/stat", "cpu 300 0 0 150 0 0 0 0\ncpu0 150 0 0 75 0 0 0 0\n")?
+        refresh(mut state)?
+        for p in state.data.procs { assert p.cpu.is_none() }
+    }
+}
+
+test "the User column appears where it fits" {
+    let state = fixture()
+    state.data.procs[0].user = "alice"
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+    draw(mut screen.grid, state)
+    let wide = grid_text(screen.grid)
+    assert wide.contains("USER") && wide.contains("alice") && wide.contains("16.0 KiB")
+    screen.fit(80, 24)
+    draw(mut screen.grid, state)
+    assert !grid_text(screen.grid).contains("alice")
+}
+
+priv fn proc_row(pid: u64, started: u64, name: str, cpu: Option<u64>, rss: u64) -> Process {
+    Process { pid, name: name.clone(), state: "S", ticks: 0, started, rss, cpu }
+}
+
+priv fn tap(mut state: State, code: u32) {
+    let _ = handle(mut state, .Key { code, mods: 0, kind: terminal.KEY_PRESS }, 7)
+}
+
+priv fn pids(state: State) -> str {
+    let out: str = ""
+    for p in state.data.procs { out.push("${p.pid} ") }
+    move out
+}
+
+priv fn chosen(state: State) -> u64 {
+    let .Some(key) = state.selected else { return 0 }
+    key.0
+}
+
+test "sorts are deterministic, with unknown CPU last and ties by PID" {
+    let state = State {}
+    state.data.procs = [proc_row(9, 1, "b", .None, 10), proc_row(3, 1, "a", .Some(0), 30), proc_row(5, 1, "a", .Some(500), 10), proc_row(1, 1, "c", .None, 20), proc_row(2, 1, "d", .Some(0), 10)]
+    sort_processes(mut state.data, 0)
+    assert pids(state) == "5 2 3 1 9 "
+    sort_processes(mut state.data, 1)
+    assert pids(state) == "3 1 2 5 9 "
+    sort_processes(mut state.data, 2)
+    assert pids(state) == "3 5 9 1 2 "
+}
+
+test "selection follows its process through sorting, exit and PID reuse" {
+    let state = State {}
+    state.data.procs = [proc_row(1, 10, "d", .Some(400), 1), proc_row(2, 20, "c", .Some(300), 4), proc_row(3, 30, "b", .Some(200), 3), proc_row(4, 40, "a", .Some(100), 2)]
+    tap(mut state, 'j')
+    assert chosen(state) == 2 && state.rank == 1
+    tap(mut state, 'n')
+    assert pids(state) == "4 3 2 1 " && chosen(state) == 2 && state.rank == 2
+    tap(mut state, 'm')
+    assert chosen(state) == 2 && state.rank == 0
+
+    // PID 2 now names another process, so the row is taken rather than the number followed.
+    tap(mut state, 'n')
+    state.data.procs = [proc_row(4, 40, "a", .Some(100), 2), proc_row(3, 30, "b", .Some(200), 3), proc_row(1, 10, "d", .Some(400), 1), proc_row(2, 99, "z", .Some(300), 4)]
+    tap(mut state, 'x')
+    assert chosen(state) == 1 && state.rank == 2
+
+    // The list shrinks past the selected row, then empties, then returns.
+    state.data.procs = [proc_row(4, 40, "a", .Some(100), 2)]
+    tap(mut state, 'x')
+    assert chosen(state) == 4 && state.rank == 0
+    state.data.procs = []
+    tap(mut state, 'j')
+    assert state.selected.is_none() && state.rank == 0 && state.offset == 0
+    // An emptied selection goes back to following the top row.
+    state.data.procs = [proc_row(8, 1, "n", .Some(0), 1), proc_row(9, 1, "o", .Some(0), 1)]
+    tap(mut state, 'x')
+    assert state.selected.is_none() && state.rank == 0
+}
+
+test "the highlight stays on the top row until the user moves it" {
+    let state = State {}
+    state.data.procs = [proc_row(1, 1, "a", .Some(900), 1), proc_row(2, 1, "b", .Some(100), 2)]
+    tap(mut state, 'x')
+    assert state.selected.is_none() && state.rank == 0
+    // The busiest process changes; sorting does not count as moving either.
+    state.data.procs = [proc_row(1, 1, "a", .Some(0), 1), proc_row(2, 1, "b", .Some(500), 2)]
+    tap(mut state, 'c')
+    assert pids(state) == "2 1 " && state.selected.is_none() && state.rank == 0
+    tap(mut state, 'n')
+    assert state.selected.is_none() && state.rank == 0
+
+    // Up on the top row holds that process from then on.
+    tap(mut state, 'k')
+    assert chosen(state) == 1
+    tap(mut state, 'm')
+    assert chosen(state) == 1 && state.rank == 1
+}
+
+test "the selected row is marked and the range is shown" {
+    let state = fixture()
+    for i in 0..30 { state.data.procs.push(proc_row(i + 100, 1, "idle", .Some(0), 0)) }
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("›     42") && grid_text(screen.grid).contains("1 of 31 · rows 1-18")
+    for _ in 0..20 { let _ = handle(mut state, .Key { code: terminal.KEY_DOWN, mods: 0, kind: terminal.KEY_PRESS }, 18) }
+    draw(mut screen.grid, state)
+    let out = grid_text(screen.grid)
+    assert out.contains("›    119") && out.contains("21 of 31 · rows 4-21") && !out.contains("worker")
 }
