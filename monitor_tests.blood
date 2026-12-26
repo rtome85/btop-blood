@@ -1439,3 +1439,20 @@ test "the CPU panel follows the frame's columns and rows at the reference size" 
     // All sixteen still fit in the smallest full layout.
     assert screen_text(state, 120, 36).contains("C15 ")
 }
+
+test "a machine with no sensors, GPU or root data says so at every profile" {
+    let state = fixture()
+    let sizes: Vec<(u16, u16)> = [(144, 44), (120, 40), (80, 24)]
+    for size in sizes {
+        let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, size.0, size.1)
+        draw(mut screen.grid, state)
+        let shown = grid_text(screen.grid)
+        assert shown.contains("GPU N/A") && shown.contains("temp N/A")
+        // Nothing absent is drawn as a measurement.
+        assert !shown.contains("°C") && !shown.contains("GHz") && !shown.contains("VRAM")
+    }
+    assert cpu_line(state.hw, 100) == "freq N/A  temp N/A  power N/A"
+    state.mode = .Help
+    let help = std.text.join(help_lines(state), "\n")
+    assert help.contains("no k10temp") && help.contains("GPU: no AMD device found.")
+}

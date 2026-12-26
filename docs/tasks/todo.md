@@ -592,18 +592,25 @@ follow-ups merged in [PR #9](https://github.com/rtome85/btop-blood/pull/9); `mak
 cleanup and visible outcomes are verified rather than merely sending keys.
 
 **Acceptance criteria:**
-- [ ] A visible filter → selection → inspection → close → interface choice → pause/resume → resize → quit path is asserted; hardware-absence variants also have deterministic headless coverage without new production test flags.
-- [ ] q/Ctrl-C/SIGTERM, modal Ctrl-C, error/terminal-loss paths restore modes/cursor/alternate screen as supported; help/invalid-argument/non-TTY exits remain useful.
-- [ ] `--once` is exactly the declared plain 120×40 snapshot behavior with default selection/sort, actual comparison timing, honest missing values and no ANSI/cmdline leak.
+- [x] A visible filter → selection → inspection → close → interface choice → pause/resume → resize → quit path is asserted; hardware-absence variants also have deterministic headless coverage without new production test flags.
+- [x] q/Ctrl-C/SIGTERM, modal Ctrl-C, error/terminal-loss paths restore modes/cursor/alternate screen as supported; help/invalid-argument/non-TTY exits remain useful.
+- [x] `--once` is exactly the declared plain 120×40 snapshot behavior with default selection/sort, actual comparison timing, honest missing values and no ANSI/cmdline leak.
 
 **Verification:**
-- [ ] `make test` includes stronger `tests/pty_smoke.py` assertions and targeted runtime regressions.
-- [ ] `make check` and `.blood/bin/blood build -o ./btop-blood` succeed.
+- [x] `make test` includes stronger `tests/pty_smoke.py` assertions and targeted runtime regressions.
+- [x] `make check` and `.blood/bin/blood build -o ./btop-blood` succeed.
 - [ ] Run the PTY path on the primary user terminal; record skips caused by genuinely missing hardware separately from passes.
 
 **Dependencies:** Task 18.
 **Files likely touched:** `tests/pty_smoke.py`, `main.blood`, `monitor_tests.blood`, `draw.blood`.
 **Estimated scope:** Medium, 4 files. **Spec:** UI-06, PB-06; integration of ST-06.
+
+Results 2026-12-26: `make test` (119 Blood tests, PTY smoke), `make check` and a
+fresh build pass. The PTY test now reads an emulated screen and asserts what is
+visible; no application code needed changing. Terminal loss exits 1; the lost
+terminal's modes cannot be inspected. After startup a failed read goes stale
+instead of exiting, so terminal loss is the only runtime error exit. The run in
+the user's own terminal emulator is still open.
 
 ## Task 20: Target validation/performance
 
