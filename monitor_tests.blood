@@ -1030,8 +1030,8 @@ priv fn sound(cols: u64, rows: u64) -> bool {
 test "the reference viewport has the declared cell allocation" {
     let .Some(at) = layout(144, 44) else { assert false; return }
     assert at.full
-    assert at.cpu.x == 2 && at.cpu.y == 2 && at.cpu.w == 140 && at.cpu.h == 14
-    assert at.mem.x == 2 && at.mem.y == 17 && at.mem.w == 57 && at.mem.h == 12
+    assert at.cpu.x == 2 && at.cpu.y == 3 && at.cpu.w == 140 && at.cpu.h == 14
+    assert at.mem.x == 2 && at.mem.y == 17 && at.mem.w == 57 && at.mem.h == 13
     assert at.net.x == 2 && at.net.y == 30 && at.net.w == 57 && at.net.h == 11
     assert at.proc.x == 61 && at.proc.y == 17 && at.proc.w == 81 && at.proc.h == 24
 }

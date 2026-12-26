@@ -267,22 +267,26 @@ pub struct Layout {
     pub cpu: Area = Area {}, pub mem: Area = Area {}, pub net: Area = Area {}, pub proc: Area = Area {}
 }
 
-// Absent below 80 × 24. Columns 0-1 and the last two are gutters; the header is row 0 and the
-// footer the last two rows.
+// Absent below 80 × 24. Columns 0-1 and the last two are gutters and the footer is the last two
+// rows. The full profile follows the reference frame: the header on row 1, panels stacked
+// without gap rows and a rule over the footer. The compact one has the header on row 0 and a
+// row between panels.
 pub fn layout(cols: u64, rows: u64) -> Option<Layout> {
     if cols < 80 || rows < 24 { return .None }
     let full = cols >= 120 && rows >= 36
     let width = cols - 4
     let cpu_h = if full { std.num.clamp(rows * 14 / 44, 12, 18) } else { std.num.clamp(rows / 3, 8, 11) }
-    let y = cpu_h + 3
+    let top: u64 = if full { 3 } else { 2 }
+    let gap: u64 = if full { 0 } else { 1 }
+    let y = top + cpu_h + gap
     let h = rows - y - 3
     let left = width * 41 / 100
-    let mem_h = if full { std.num.clamp(h / 2, 10, 14) } else { h / 2 }
+    let mem_h = if full { std.num.clamp(h * 13 / 24, 10, 16) } else { h / 2 }
     .Some(Layout {
         full,
-        cpu: Area { x: 2, y: 2, w: width, h: cpu_h },
+        cpu: Area { x: 2, y: top, w: width, h: cpu_h },
         mem: Area { x: 2, y, w: left, h: mem_h },
-        net: Area { x: 2, y: y + mem_h + 1, w: left, h: h - mem_h - 1 },
+        net: Area { x: 2, y: y + mem_h + gap, w: left, h: h - mem_h - gap },
         proc: Area { x: left + 4, y, w: width - left - 2, h }
     })
 }
@@ -822,10 +826,10 @@ priv fn popup(mut g: terminal.Grid, s: State, w: u64, lines: Vec<str>, title: st
 }
 
 // The hints that fit in `width` cells, in order of importance.
-priv fn rail(hints: Vec<str>, width: u64) -> str {
+priv fn rail(hints: Vec<str>, width: u64, gap: str = "  ") -> str {
     let out: str = ""
     for hint in hints {
-        let next = if out == "" { hint.clone() } else { "$out  $hint" }
+        let next = if out == "" { hint.clone() } else { "$out$gap$hint" }
         if std.text.str_width(next) > width { break }
         out = move next
     }
@@ -845,6 +849,20 @@ priv fn footer(s: State, width: u64) -> str {
         }
     }
     rail(hints, width)
+}
+
+// The full profile's hints, worded and ordered as in the reference frame.
+priv fn wide_footer(s: State, width: u64) -> str {
+    if !(s.mode is .Normal) { return footer(s, width) }
+    let hints: Vec<str> = ["q quit"]
+    if s.query != "" { hints.push("Esc clears filter") }
+    let rest: Vec<str> = match s.focus {
+        .Proc => ["space pause", "/ filter", "↑↓ select", "enter inspect", "c cpu", "m memory", "? help"],
+        .Net => ["space pause", "/ filter", "i interface", "1-4 focus", "? help"],
+        _ => ["space pause", "/ filter", "1-4 focus", "c cpu", "m memory", "i interface", "? help"]
+    }
+    for hint in rest { hints.push(hint.clone()) }
+    rail(hints, width, "   ")
 }
 
 // The ANSI colour for each role. Left to quantize, the dark ground comes out blue.
@@ -915,30 +933,34 @@ priv fn asciify(mut g: terminal.Grid) {
 
 // Brand, numbered focus targets, the machine and, right-aligned so a long hostname cannot push
 // it off screen, the clock and sample interval.
-priv fn header(mut g: terminal.Grid, s: State) {
-    bold(mut g, 2, 0, 12, "btop / blood", PURPLE)
+priv fn header(mut g: terminal.Grid, s: State, full: bool) {
+    let y: u64 = if full { 1 } else { 0 }
+    bold(mut g, 2, y, 12, "btop / blood", PURPLE)
     let tabs = ["1 cpu", "2 mem", "3 net", "4 proc"]
     let colors = [PURPLE, GREEN, RED, TEAL]
     let focused: u64 = match s.focus { .Cpu => 0, .Mem => 1, .Net => 2, .Proc => 3 }
-    let x: u64 = 17
+    let x: u64 = if full { 21 } else { 17 }
+    let spacing: u64 = if full { 3 } else { 2 }
     for i in 0..4 {
-        if i == focused { bold(mut g, x, 0, 6, tabs[i], colors[i]) } else { text(mut g, x, 0, 6, tabs[i], MUTED) }
-        x += tabs[i].len() + 2
+        if i == focused { bold(mut g, x, y, 6, tabs[i], colors[i]) } else { text(mut g, x, y, 6, tabs[i], MUTED) }
+        x += tabs[i].len() + spacing
     }
     let clock = "${s.clock}  [1s]"
-    let end = g.cols - 2
-    right(mut g, x, 0, end - x, clock, INK)
+    // The frame leaves the clock short of the right edge in the full profile.
+    let end = if full { g.cols - 25 + width_of(clock) } else { g.cols - 2 }
+    right(mut g, x, y, delta(end, x), clock, INK)
     let room = delta(end, x + width_of(clock) + 4)
-    let parts: Vec<str> = [s.host.clone(), "· ${s.model}"]
-    if s.data.uptime is .Some(seconds) { parts.push("· up ${seconds / 3600}h ${seconds % 3600 / 60}m") }
-    let machine = rail(parts, room)
+    let separator = if full { "  ·  " } else { " · " }
+    let parts: Vec<str> = [s.host.clone(), "${separator.trim_start()}${s.model}"]
+    if s.data.uptime is .Some(seconds) { parts.push("${separator.trim_start()}up ${seconds / 3600}h ${seconds % 3600 / 60}m") }
+    let machine = rail(parts, room, if full { "  " } else { " " })
     let size = width_of(machine)
     if machine == "" {
-        text(mut g, x + 2, 0, room, s.host, MUTED)
+        text(mut g, x + 2, y, room, s.host, MUTED)
     } else {
-        // Centred on the screen where that clears the tabs and clock.
-        let centred = std.num.clamp(delta(g.cols, size) / 2, x + 2, x + 2 + room - size)
-        text(mut g, centred, 0, size, machine, MUTED)
+        // At the frame's column, or centred when compact, where that clears the tabs and clock.
+        let wanted = if full { g.cols * 76 / 144 } else { delta(g.cols, size) / 2 }
+        text(mut g, std.num.clamp(wanted, x + 2, x + 2 + room - size), y, size, machine, MUTED)
     }
 }
 
@@ -955,22 +977,32 @@ pub fn draw(mut g: terminal.Grid, s: State) {
         adapt(mut g, s)
         return
     }
-    header(mut g, s)
+    header(mut g, s, at.full)
     let loaded = cpu_panel(mut g, s, at)
     memory_panel(mut g, s, at)
     network_panel(mut g, s, at)
     process_panel(mut g, s, at)
 
     let width = g.cols - 4
-    text(mut g, 2, g.rows - 2, width, footer(s, width), MUTED)
-    let state = "● ${status(s)}"
     let degraded = s.paused || s.data.cpu_stale || s.data.mem_stale
-    bold(mut g, 2, g.rows - 1, width, state, if degraded { GOLD } else { GREEN })
-    let extra: Vec<str> = []
-    if s.mode is .Normal && s.query != "" { extra.push("Esc clears filter") }
-    if !loaded { extra.push(load_reading(s.data.load)) }
-    let from = 2 + width_of(state) + 3
-    text(mut g, from, g.rows - 1, delta(g.cols - 2, from), rail(extra, delta(g.cols - 2, from)), MUTED)
+    let tone = if degraded { GOLD } else { GREEN }
+    if at.full {
+        // A rule, then the hints with the sampling state at the right.
+        for i in 0..width { text(mut g, 2 + i, g.rows - 2, 1, "─", DIVIDER) }
+        let state = if status(s) == "LIVE · 1s" { "● LIVE  1s" } else { "● ${status(s)}" }
+        let from = std.num.min(g.cols - 17, g.cols - 2 - width_of(state))
+        bold(mut g, from, g.rows - 1, width_of(state), state, tone)
+        text(mut g, 2, g.rows - 1, from - 4, wide_footer(s, from - 4), MUTED)
+    } else {
+        text(mut g, 2, g.rows - 2, width, footer(s, width), MUTED)
+        let state = "● ${status(s)}"
+        bold(mut g, 2, g.rows - 1, width, state, tone)
+        let extra: Vec<str> = []
+        if s.mode is .Normal && s.query != "" { extra.push("Esc clears filter") }
+        if !loaded { extra.push(load_reading(s.data.load)) }
+        let from = 2 + width_of(state) + 3
+        text(mut g, from, g.rows - 1, delta(g.cols - 2, from), rail(extra, delta(g.cols - 2, from)), MUTED)
+    }
 
     if s.mode is .Picker { picker(mut g, s) }
     if s.mode is .Inspect {
