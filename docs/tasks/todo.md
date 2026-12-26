@@ -2,7 +2,7 @@
 
 Status: approved by the user on 2026-12-26; all tasks unstarted.
 Read with [the plan](plan.md).
-Source: [Classic+ spec](../docs/classic-plus/SPEC.md) and its four module specs.
+Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
 
 This is the sole execution checklist. Check a task only after its acceptance,

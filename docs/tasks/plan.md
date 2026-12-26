@@ -3,8 +3,8 @@
 Status: approved by the user on 2026-12-26; implementation not started.
 Created 2026-12-26.
 
-Source spec: [Classic+ V1](../docs/classic-plus/SPEC.md).
-Task list target: [tasks/todo.md](todo.md), the sole execution checklist.
+Source spec: [Classic+ V1](../classic-plus/SPEC.md).
+Task list target: [docs/tasks/todo.md](todo.md), the sole execution checklist.
 Baseline: `a80d7bd`. The user reviewed and approved this plan and task list.
 
 ## Overview
@@ -233,4 +233,4 @@ dependency or support promise needs changing, revise the spec before coding.
 The user approved `plan.md` and `todo.md` together on 2026-12-26. All implementation
 tasks remain unstarted; the current request records approval and commits these
 planning artifacts only. `/docs/` and `/design-previews/` remain ignored; the
-`tasks/` files are versioned separately from those local reference artifacts.
+`docs/tasks/` files are versioned separately from those local reference artifacts.
