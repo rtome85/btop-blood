@@ -82,16 +82,23 @@ test "keys pause sort scroll help and quit, ignoring key releases" {
     let state = fixture()
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
     screen.keys_from_start()
-    let _ = handle(mut state, screen.read_event_at(b" m?jq", 1), 7)
+    let _ = handle(mut state, screen.read_event_at(b" m?j?q", 1), 7)
     assert state.paused
     let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
     assert state.sort == 1
     let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
     assert state.mode is .Help
+    // Inside help, j scrolls it and ? closes it.
     let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
-    assert state.offset == 0
+    assert state.offset == 0 && state.scroll == 1 && state.selected.is_none()
+    let _ = handle(mut state, screen.read_event_at(b"", 1), 7)
+    assert state.mode is .Normal
+    let _ = handle(mut state, .Key { code: '?', mods: 0, kind: terminal.KEY_PRESS }, 7)
+    assert !handle(mut state, .Key { code: 'q', mods: 0, kind: terminal.KEY_PRESS }, 7)
+    let _ = handle(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, 7)
     assert handle(mut state, screen.read_event_at(b"", 1), 7)
     assert !handle(mut state, .Key { code: 'q', mods: 0, kind: terminal.KEY_RELEASE }, 7)
+    state.mode = .Help
     draw(mut screen.grid, state)
     assert grid_text(screen.grid).contains("keys & metrics")
 }
@@ -586,4 +593,418 @@ test "the selected row is marked and the range is shown" {
     draw(mut screen.grid, state)
     let out = grid_text(screen.grid)
     assert out.contains("›    119") && out.contains("21 of 31 · rows 4-21") && !out.contains("worker")
+}
+
+test "the filter matches name, PID and user literally, folding only ASCII case" {
+    let procs: Vec<Process> = [proc_row(120, 1, "Worker", .None, 0), proc_row(7, 1, "Éditor", .None, 0), proc_row(9, 1, "a.b*c", .None, 0)]
+    procs[1].user = "Alice"
+    assert matching(procs, "").len() == 3
+    assert matching(procs, "wORK") == [0]
+    assert matching(procs, "12") == [0]
+    assert matching(procs, "aLiC") == [1]
+    assert matching(procs, "Édi") == [1]
+    assert matching(procs, "édi").len() == 0
+    assert matching(procs, ".b*") == [2]
+    assert matching(procs, "a?b").len() == 0
+}
+
+test "the query keeps whole characters within 128 bytes and drops controls" {
+    let query: str = ""
+    extend_query(mut query, "a\x1bb\nc\td\u{9b}e\u{202e}f")
+    assert query == "abcdef"
+    for _ in 0..121 { extend_query(mut query, "x") }
+    assert query.len() == 127
+    extend_query(mut query, "é")
+    assert query.len() == 127
+    extend_query(mut query, "y")
+    assert query.len() == 128
+    shorten_query(mut query)
+    shorten_query(mut query)
+    extend_query(mut query, "é")
+    assert query.len() == 128
+    shorten_query(mut query)
+    assert query.len() == 126
+    let empty: str = ""
+    shorten_query(mut empty)
+    assert empty == ""
+}
+
+priv fn type_text(mut state: State, text: str) {
+    for c in text.chars() { tap(mut state, c) }
+}
+
+priv fn browser() -> State {
+    let state = State {}
+    state.data.procs = [proc_row(1, 10, "alpha", .Some(400), 1), proc_row(2, 20, "beta", .Some(300), 4), proc_row(3, 30, "alps", .Some(200), 3), proc_row(4, 40, "gamma", .Some(100), 2)]
+    move state
+}
+
+test "typing previews the filter, Enter commits it and Esc in normal mode clears it" {
+    let state = browser()
+    tap(mut state, 'j')
+    tap(mut state, 'j')
+    tap(mut state, 'j')
+    assert chosen(state) == 4
+    tap(mut state, '/')
+    type_text(mut state, "alp")
+    // PID 4 is filtered out, so the row at its old rank, clamped, is taken.
+    assert state.mode is .Filter && state.edit == "alp" && state.query == ""
+    assert chosen(state) == 3 && state.rank == 1
+    tap(mut state, terminal.KEY_ENTER)
+    assert state.mode is .Normal && state.query == "alp"
+    tap(mut state, 'k')
+    assert chosen(state) == 1
+    tap(mut state, 'j')
+    tap(mut state, 'j')
+    assert chosen(state) == 3
+    tap(mut state, terminal.KEY_ESCAPE)
+    assert state.query == "" && chosen(state) == 3 && state.rank == 2
+}
+
+test "cancelling an edit restores the query and selection" {
+    let state = browser()
+    tap(mut state, '/')
+    type_text(mut state, "a")
+    tap(mut state, terminal.KEY_ENTER)
+    tap(mut state, 'j')
+    assert chosen(state) == 2
+    tap(mut state, '/')
+    assert state.edit == "a"
+    type_text(mut state, "lp")
+    assert chosen(state) == 3
+    tap(mut state, terminal.KEY_ESCAPE)
+    assert state.mode is .Normal && state.query == "a" && chosen(state) == 2 && state.rank == 1
+
+    // With nothing held, cancelling goes back to following the top row.
+    let fresh = browser()
+    tap(mut fresh, '/')
+    type_text(mut fresh, "gam")
+    tap(mut fresh, terminal.KEY_ESCAPE)
+    assert fresh.selected.is_none() && fresh.rank == 0
+}
+
+test "command keys are filter text, editing keys edit, and only Ctrl-C quits" {
+    let state = browser()
+    state.mode = .Normal
+    tap(mut state, '/')
+    type_text(mut state, "qcmn ?i/kj")
+    assert state.edit == "qcmn ?i/kj" && state.mode is .Filter && !state.paused && state.sort == 0
+    tap(mut state, terminal.KEY_UP)
+    tap(mut state, terminal.KEY_DOWN)
+    tap(mut state, terminal.KEY_TAB)
+    assert state.edit == "qcmn ?i/kj"
+    tap(mut state, terminal.KEY_BACKSPACE)
+    assert state.edit == "qcmn ?i/k"
+    let _ = handle(mut state, .Key { code: 'u', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, 7)
+    assert state.edit == ""
+    let _ = handle(mut state, .Key { code: 'x', mods: terminal.MOD_ALT, kind: terminal.KEY_PRESS }, 7)
+    let _ = handle(mut state, .Key { code: 'x', mods: 0, kind: terminal.KEY_RELEASE }, 7)
+    assert state.edit == ""
+    paste(mut state, b"al\x1b[31mp\r\nq", 7)
+    assert state.edit == "alpq" && state.mode is .Filter
+    // Behind the resize prompt the draft is left alone.
+    let _ = handle(mut state, .Key { code: terminal.KEY_ENTER, mods: 0, kind: terminal.KEY_PRESS }, 0)
+    paste(mut state, b"zz", 0)
+    assert state.edit == "alpq" && state.mode is .Filter
+    assert handle(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, 7)
+    let normal = browser()
+    paste(mut normal, b"q", 7)
+    assert normal.edit == "" && normal.mode is .Normal
+}
+
+test "no match selects nothing and says so; counts follow the filter" {
+    let state = fixture()
+    state.data.procs = browser().data.procs.clone()
+    tap(mut state, 'j')
+    tap(mut state, '/')
+    type_text(mut state, "al")
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+    draw(mut screen.grid, state)
+    let some = grid_text(screen.grid)
+    assert some.contains("processes · 2/4") && some.contains("filter /al▏") && some.contains("alps") && !some.contains("gamma")
+    type_text(mut state, "zz")
+    assert state.selected.is_none() && state.rank == 0
+    tap(mut state, terminal.KEY_ENTER)
+    draw(mut screen.grid, state)
+    let none = grid_text(screen.grid)
+    assert none.contains("No matching processes") && none.contains("processes · 0/4") && none.contains("filter /alzz") && !none.contains("›")
+    screen.fit(80, 24)
+    state.query = "é".replace("é", "ééééééééééééééééééééééééééééééééééééééééééééééééééééEND")
+    tap(mut state, '/')
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("END▏")
+}
+
+test "a filtered selection survives resampling and the viewport counts only matches" {
+    let state = State {}
+    for i in 0..60 { state.data.procs.push(proc_row(i + 100, 1, if i % 2 == 0 { "even" } else { "odd" }, .Some(1), 0)) }
+    tap(mut state, '/')
+    type_text(mut state, "even")
+    tap(mut state, terminal.KEY_ENTER)
+    for _ in 0..50 { tap(mut state, 'j') }
+    assert state.rank == 29 && state.offset == 23 && chosen(state) == 158
+    tap(mut state, 'k')
+    assert state.rank == 28 && state.offset == 23
+    state.data.procs = [proc_row(100, 1, "even", .Some(1), 0), proc_row(156, 1, "even", .Some(1), 0)]
+    tap(mut state, 'x')
+    settle(mut state, 7)
+    assert chosen(state) == 156 && state.rank == 1 && state.offset == 0
+}
+
+priv fn live(pid: u64, started: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/proc/$pid")?
+    std.sys.write_text("/proc/$pid/stat", STAT.replace("42 (", "$pid (").replace(" 500 ", " $started "))?
+}
+
+priv fn inspected() -> State {
+    let state = fixture()
+    state.data.procs[0].uid = .Some(1000)
+    state.data.procs[0].user = "me"
+    state.data.procs[0].ppid = .Some(7)
+    state.data.procs[0].threads = .Some(3)
+    state.data.procs[0].age = .Some(90061)
+    move state
+}
+
+priv fn popup_text(state: State) -> str {
+    let out: str = ""
+    for line in inspector_lines(state, 72) { out.push("$line\n") }
+    move out
+}
+
+test "Enter inspects the highlighted process and reads its command line" {
+    provide { std.sys.MemFs } {
+        live(42, 500)?
+        std.sys.write_text("/proc/42/cmdline", "worker\0--name\0a b\0\x1b[2J\nend\0")?
+        let state = inspected()
+        tap(mut state, terminal.KEY_ENTER)
+        assert state.mode is .Inspect && unread(state)
+        inspect(mut state)
+        assert !unread(state)
+        let out = popup_text(state)
+        for part in ["PID      42", "Parent   7", "Program  worker", "Owner    me (UID 1000)", "State    S", "CPU      25.0%", "Memory   16.0 KiB", "Threads  3", "Running  1d 1h 1m 1s", "worker --name a b ", "end"] {
+            assert out.contains(part)
+        }
+        assert !out.contains("\x1b")
+        let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 80, 24)
+        draw(mut screen.grid, state)
+        let grid = grid_text(screen.grid)
+        assert grid.contains("Command line") && grid.contains("Enter/Esc close")
+        tap(mut state, terminal.KEY_ENTER)
+        assert state.mode is .Normal && state.detail.is_none()
+        // Snapshots and the list never carry arguments.
+        draw(mut screen.grid, state)
+        assert !grid_text(screen.grid).contains("--name")
+    }
+}
+
+test "empty, unreadable, oversized and non-UTF-8 command lines are distinct and safe" {
+    provide { std.sys.MemFs } {
+        live(42, 500)?
+        let state = inspected()
+        tap(mut state, terminal.KEY_ENTER)
+        inspect(mut state)
+        assert popup_text(state).contains("Command line\nunavailable\n")
+        std.sys.write_text("/proc/42/cmdline", "")?
+        inspect(mut state)
+        assert popup_text(state).contains("Command line\n(none)\n")
+        std.sys.Fs.write("/proc/42/cmdline", [97, 0, 255, 0])?
+        inspect(mut state)
+        assert popup_text(state).contains("Command line\na ")
+        let long: str = ""
+        for _ in 0..1025 { long.push("abcdefgh") }
+        std.sys.write_text("/proc/42/cmdline", long)?
+        inspect(mut state)
+        let out = popup_text(state)
+        assert out.contains("[truncated at 8 KiB]")
+        // 8192 bytes in lines of 72 cells.
+        assert inspector_lines(state, 72).len() == 11 + 114 + 1
+        std.sys.write_text("/proc/42/cmdline", long[0..8192])?
+        inspect(mut state)
+        assert !popup_text(state).contains("truncated")
+    }
+}
+
+test "an exited or reused PID shows Process exited and is never retargeted" {
+    provide { std.sys.MemFs } {
+        live(42, 500)?
+        std.sys.write_text("/proc/42/cmdline", "old\0")?
+        let state = inspected()
+        tap(mut state, terminal.KEY_ENTER)
+        inspect(mut state)
+        live(42, 999)?
+        std.sys.write_text("/proc/42/cmdline", "replacement\0")?
+        state.data.procs = [proc_row(42, 999, "intruder", .Some(0), 0)]
+        inspect(mut state)
+        let out = popup_text(state)
+        assert out.contains("Process exited") && out.contains("Program  worker") && !out.contains("replacement") && !out.contains("intruder")
+        live(42, 500)?
+        inspect(mut state)
+        assert popup_text(state).contains("Process exited")
+    }
+}
+
+test "identity must hold both before and after the detail read" {
+    for reading in [(Option<u64>.Some(500), Option<u64>.Some(501)), (.Some(501), .Some(500)), (.None, .Some(500)), (.Some(500), .None)] {
+        let detail = Detail { pid: 42, started: 500, name: "worker" }
+        bind_detail(mut detail, reading.0, .Some("secret"), true, reading.1)
+        assert detail.read && detail.exited && detail.command.is_none() && !detail.truncated
+    }
+    let kept = Detail { pid: 42, started: 500, name: "worker" }
+    bind_detail(mut kept, .Some(500), .Some("args"), false, .Some(500))
+    assert !kept.exited && (kept.command ?? "") == "args"
+}
+
+test "opening while paused reads the command but keeps the frozen values" {
+    provide { std.sys.MemFs } {
+        live(42, 500)?
+        std.sys.write_text("/proc/42/cmdline", "frozen\0")?
+        let state = inspected()
+        state.paused = true
+        tap(mut state, terminal.KEY_ENTER)
+        inspect(mut state)
+        let out = popup_text(state)
+        assert out.contains("frozen") && out.contains("CPU      25.0%") && state.paused && state.history.len() == 3
+        let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+        draw(mut screen.grid, state)
+        assert grid_text(screen.grid).contains("values frozen")
+    }
+}
+
+test "popup keys scroll locally, stop at the end and leave the list alone" {
+    let state = inspected()
+    state.data.procs.push(proc_row(43, 1, "other", .Some(0), 0))
+    tap(mut state, terminal.KEY_ENTER)
+    let command: str = ""
+    for _ in 0..200 { command.push("0123456789") }
+    let detail = Detail { pid: 42, started: 500, name: "worker" }
+    bind_detail(mut detail, .Some(500), .Some(move command), false, .Some(500))
+    state.detail = .Some(move detail)
+    for _ in 0..100 {
+        tap(mut state, terminal.KEY_DOWN)
+        bound_scroll(mut state, 80, 24)
+    }
+    let last = inspector_lines(state, 72).len() - 18
+    assert state.scroll == last
+    tap(mut state, 'k')
+    assert state.scroll == last - 1 && state.rank == 0 && state.selected.is_none()
+    type_text(mut state, "qi /m?")
+    assert state.mode is .Inspect && !state.paused && state.sort == 0
+    let _ = handle(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, 0)
+    assert state.mode is .Inspect
+    assert handle(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, 7)
+    tap(mut state, terminal.KEY_ESCAPE)
+    assert state.mode is .Normal && state.detail.is_none()
+}
+
+test "Enter with no matching row does nothing" {
+    let state = browser()
+    state.query = "zz"
+    tap(mut state, terminal.KEY_ENTER)
+    assert state.mode is .Normal && state.detail.is_none()
+}
+
+priv fn mode_name(mode: Mode) -> str {
+    match mode { .Normal => "normal", .Help => "help", .Picker => "picker", .Filter => "filter", .Inspect => "inspect" }
+}
+
+priv fn pane(focus: Pane) -> u64 { match focus { .Cpu => 1, .Mem => 2, .Net => 3, .Proc => 4 } }
+
+test "each mode opens from normal, ignores other commands and closes to a known focus" {
+    // Open key, resulting mode, focus while open and after Esc (starting on the cpu pane).
+    let opens: Vec<(u32, str, u64)> = [('/', "filter", 4), ('i', "picker", 3), ('?', "help", 1)]
+    for row in opens {
+        let state = browser()
+        tap(mut state, '1')
+        tap(mut state, row.0)
+        assert mode_name(state.mode) == row.1 && pane(state.focus) == row.2
+        for key in ["q", " ", "i", "/", "m", "3"] {
+            if row.1 == "help" { assert key != "?" }
+            type_text(mut state, key)
+            assert mode_name(state.mode) == row.1
+        }
+        assert !state.paused && state.sort == 0 && pane(state.focus) == row.2 && state.selected.is_none()
+        assert handle(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, 7)
+        // Behind the resize prompt the mode is kept; releases never act.
+        let _ = handle(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, 0)
+        let _ = handle(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_RELEASE }, 7)
+        assert mode_name(state.mode) == row.1
+        tap(mut state, terminal.KEY_ESCAPE)
+        assert state.mode is .Normal && pane(state.focus) == row.2
+    }
+}
+
+test "rows move and open only with process focus" {
+    let state = browser()
+    for key in "123".chars() {
+        tap(mut state, key)
+        tap(mut state, 'j')
+        tap(mut state, terminal.KEY_DOWN)
+        tap(mut state, terminal.KEY_ENTER)
+        assert state.selected.is_none() && state.mode is .Normal
+    }
+    tap(mut state, '4')
+    tap(mut state, 'j')
+    assert chosen(state) == 2
+    for key in "cmn/".chars() {
+        state.mode = .Normal
+        tap(mut state, '2')
+        tap(mut state, key)
+        assert state.focus is .Proc
+    }
+}
+
+test "filter, select, inspect and close restore the pane, query and selection" {
+    let state = browser()
+    tap(mut state, '1')
+    tap(mut state, '/')
+    type_text(mut state, "al")
+    tap(mut state, terminal.KEY_ENTER)
+    tap(mut state, 'j')
+    tap(mut state, terminal.KEY_ENTER)
+    assert state.mode is .Inspect
+    tap(mut state, terminal.KEY_ESCAPE)
+    assert state.mode is .Normal && state.focus is .Proc && state.query == "al" && chosen(state) == 3 && state.rank == 1
+    // Only now, with nothing open, does Esc clear the filter.
+    tap(mut state, terminal.KEY_ESCAPE)
+    assert state.query == "" && chosen(state) == 3
+}
+
+test "nothing opens behind the resize prompt" {
+    let state = browser()
+    state.query = "al"
+    let codes: Vec<u32> = ['?', 'i', '/', terminal.KEY_ENTER, terminal.KEY_ESCAPE]
+    for code in codes {
+        let _ = handle(mut state, .Key { code, mods: 0, kind: terminal.KEY_PRESS }, 0)
+        assert state.mode is .Normal && state.query == "al"
+    }
+}
+
+test "focus, footer and help show the real commands at full and minimum sizes" {
+    let state = fixture()
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 80, 24)
+    draw(mut screen.grid, state)
+    let normal = grid_text(screen.grid)
+    for part in ["1 cpu", "2 memory", "3 network", "4 processes · 1 · cpu ↓ · flat", "q quit  / filter  ? help  ↑↓ select  Enter inspect", "╔"] {
+        assert normal.contains(part)
+    }
+    state.focus = .Net
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("? help  i interface")
+    state.mode = .Help
+    draw(mut screen.grid, state)
+    let top = grid_text(screen.grid)
+    assert top.contains("1 2 3 4       Focus") && top.contains("Esc/? close") && top.contains("lines 1-18 of")
+    for _ in 0..100 {
+        tap(mut state, 'j')
+        bound_scroll(mut state, 80, 24)
+    }
+    assert state.scroll == help_lines(state).len() - 18
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("GPU: no AMD device found.")
+    screen.fit(120, 40)
+    bound_scroll(mut state, 120, 40)
+    draw(mut screen.grid, state)
+    let full = grid_text(screen.grid)
+    assert state.scroll == 0 && full.contains("q / Ctrl-C") && full.contains("No process control.") && !full.contains("lines 1-")
 }

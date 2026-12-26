@@ -2,13 +2,13 @@
 
 A btop-inspired, read-only Linux system monitor written in Blood. Live CPU
 history and per-core meters, AMD CPU sensors and GPU readings, memory and swap, the root
-filesystem, one network interface, and a scrollable process table, with a dark palette and rounded panels.
+filesystem, one network interface, and a filterable process table with a read-only inspector, in a dark
+palette with rounded panels.
 
 The next version, `Classic+`, is being built in steps
 ([progress](docs/tasks/todo.md)). Core measurements, interface selection, the root
-filesystem, the AMD GPU, CPU sensors and process selection are done; the layout is still the initial one, and the
-remaining controls shown in the Pen designs below are not implemented
-yet.
+filesystem, the AMD GPU, CPU sensors, process selection, filtering, inspection and keyboard focus are done;
+the layout is still the initial one.
 
 ## Run
 
@@ -43,11 +43,17 @@ restores terminal settings on quit and termination signals.
 | --- | --- |
 | `q`, Ctrl-C | Quit |
 | Space | Pause or resume sampling |
+| `1` / `2` / `3` / `4` | Focus CPU / memory / network / processes (double border) |
 | `c` / `m` / `n` | Sort processes by CPU / resident memory / name |
-| ↑ / ↓, `k` / `j` | Move the process selection |
+| ↑ / ↓, `k` / `j` | Move the process selection (process focus) |
+| Enter | Inspect the selected process (process focus): ↑ / ↓ scroll, Enter or Esc close |
+| `/` | Filter processes: type, Enter keep, Esc cancel, Ctrl-U clear |
 | `i` | Choose the network interface: ↑ / ↓, Enter apply, Esc cancel |
-| `?` | Toggle help |
-| Esc | Close help or the interface picker |
+| `?` | Help: ↑ / ↓ scroll, `?` or Esc close |
+| Esc | Clear the filter |
+
+While the filter, inspector, picker or help is open, other keys do nothing
+there (in the filter they are text); only Ctrl-C still quits.
 
 ## Metrics
 
@@ -69,6 +75,12 @@ restores terminal settings on quit and termination signals.
   stays on that process, not its row: the list scrolls to keep it visible as the
   order changes, and takes the same row if the process exits. Processes without a
   CPU reading sort last.
+- The filter matches program name, PID or user as literal text, ignoring case
+  for ASCII letters only, up to 128 bytes. Arguments are not searched.
+- The inspector reads `/proc/<pid>/cmdline` (first 8 KiB) only while open, and
+  checks the process start time before and after, so a reused PID shows
+  `Process exited` instead. Arguments are never stored, logged or included in
+  `--once`. While paused its numbers stay frozen.
 - Memory used is total minus `MemAvailable`; cache is `Cached + SReclaimable -
   Shmem` and overlaps the other figures. Values use binary units.
 - Network shows one non-loopback interface, never a sum. Auto picks the up
@@ -103,8 +115,8 @@ make check
 Blood tests cover parsing, CPU accounting, PID reuse, memory, interface counters
 and Auto selection, the interface picker, the libc boundary, root filesystem,
 GPU and CPU sensor discovery, process users and selection, keyboard handling,
-sorting, and rendering at several sizes. The Python PTY test checks raw mode,
-resizing, pause/help/picker, and restoration after `q`, Ctrl-C, and SIGTERM.
+sorting, filtering, inspection, focus and mode routing, and rendering at several sizes. The Python PTY test
+checks raw mode, resizing, every input mode, and restoration after `q`, Ctrl-C, and SIGTERM.
 `make check` runs Blood check and lint.
 
 The only dependency is Blood's first-party `terminal` package (plus its
@@ -149,12 +161,12 @@ on the btop reference. [Compare them in the PDF](design-previews/comparison.pdf)
 | Signal | Larger history graphs, hardware rail, top-process summary | [PNG](design-previews/signal.png) |
 | Process Lab | Process workspace with a selected-process inspector | [PNG](design-previews/process-lab.png) |
 
-These are static concepts with illustrative telemetry. Filtering, tree mode, and the inspector shown in the
-designs are future work. The executable currently supports the keys documented
-above, and no design direction has been implemented yet.
+These are static concepts with illustrative telemetry. Tree mode and the persistent inspector panel shown in
+the designs are not planned for this version. The executable supports the keys documented above, and the
+Classic+ layout itself is not implemented yet.
 
 ## Limitations
 
-This version omits other disks and GPUs, filtering, and process
-control.
+This version omits other disks and GPUs, process trees, argument
+search, and process control.
 Blood is pre-alpha; compiler compatibility may change before 1.0.

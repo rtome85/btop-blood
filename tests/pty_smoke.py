@@ -13,7 +13,16 @@ import time
 BINARY = pathlib.Path(__file__).resolve().parents[1] / "btop-blood"
 
 
-def exercise(exit_key, picking=False):
+# Keys that open each mode, and text that shows it is open.
+MODES = {
+    "picker": (b"i", b"Enter apply"),
+    "filter": (b"/", b"Enter apply"),
+    "inspector": (b"\r", b"Command line"),
+    "help": (b"?", b"keys & metrics"),
+}
+
+
+def exercise(exit_key, mode=None):
     master, slave = pty.openpty()
     original = termios.tcgetattr(slave)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
@@ -58,10 +67,30 @@ def exercise(exit_key, picking=False):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
             os.kill(process.pid, signal.SIGWINCH)
             until(b"processes")
-            os.write(master, b" mnjkc ")
-        if picking:
-            os.write(master, b"i")
+            os.write(master, b"/")
             until(b"Enter apply")
+            os.write(master, b"qzjk?m")  # command keys are filter text here
+            until(b"qzjk?m")
+            until(b"No matching processes")
+            assert process.poll() is None, "q quit from inside the filter editor"
+            os.write(master, b"\r")
+            until(b"Esc clears")
+            os.write(master, b"\x1b")
+            time.sleep(0.3)
+            transcript.clear()  # the process panel already has a double border
+            os.write(master, b"1")
+            until("╔═".encode())
+            os.write(master, b"4\r")
+            until(b"Command line")
+            os.write(master, b"q")  # consumed by the popup, must not quit
+            os.write(master, b"\x1b")
+            time.sleep(0.3)
+            assert process.poll() is None, "q quit from inside the inspector"
+            os.write(master, b" mnjkc ")
+        if mode:
+            keys, shown = MODES[mode]
+            os.write(master, keys)
+            until(shown)
         if exit_key == b"SIGTERM":
             os.kill(process.pid, signal.SIGTERM)
         else:
@@ -83,10 +112,11 @@ def exercise(exit_key, picking=False):
 if __name__ == "__main__":
     for key in (b"q", b"\x03", b"SIGTERM"):
         exercise(key)
-    exercise(b"\x03", picking=True)
+    for mode in MODES:
+        exercise(b"\x03", mode)
     snapshot = subprocess.run([str(BINARY), "--once"], capture_output=True, timeout=8, check=True)
     assert b"processes" in snapshot.stdout and b"memory" in snapshot.stdout
     assert b"\x1b" not in snapshot.stdout, "plain snapshot contains escape sequences"
     no_tty = subprocess.run([str(BINARY)], capture_output=True, timeout=8)
     assert no_tty.returncode == 1 and b"interactive terminal required" in no_tty.stderr
-    print("PTY smoke passed: resize, pause, help, picker, sorting, q, Ctrl-C, SIGTERM, terminal restoration")
+    print("PTY smoke passed: resize, pause, help, picker, filter, inspector, focus, sorting, q, Ctrl-C from every mode, SIGTERM, terminal restoration")

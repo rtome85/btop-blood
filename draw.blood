@@ -70,8 +70,10 @@ priv fn text(mut g: terminal.Grid, x: u64, y: u64, width: u64, s: str, color: u3
     let _ = terminal.put_str_clipped(mut g, x, y, width, s, pen(color))
 }
 
-priv fn panel(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, title: str, color: u32) {
-    terminal.draw_box(mut g, terminal.rect(x, y, w, h), .Rounded, pen(color))
+// The focused panel has a double border, which needs no colour to be seen.
+priv fn panel(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, title: str, color: u32, focused: bool = false) {
+    let border: terminal.Border = if focused { .Double } else { .Rounded }
+    terminal.draw_box(mut g, terminal.rect(x, y, w, h), border, pen(color))
     text(mut g, x + 2, y, delta(w, 4), " $title ", color)
 }
 
@@ -192,7 +194,7 @@ priv fn cpu_panel(mut g: terminal.Grid, s: State, h: u64) {
     let split = w / 2
     let usage = s.data.cpus[0].usage
     let device = if s.hw.gpu is .Some(gpu) { " · ${gpu.name}" } else { "" }
-    panel(mut g, 1, 2, w - 2, h, "cpu · ${delta(s.data.cpus.len(), 1)} logical${stale(s.data.cpu_stale)}$device", CYAN)
+    panel(mut g, 1, 2, w - 2, h, "1 cpu · ${delta(s.data.cpus.len(), 1)} logical${stale(s.data.cpu_stale)}$device", CYAN, s.focus is .Cpu)
     text(mut g, 4, 3, split - 7, s.model, INK)
     text(mut g, 4, 4, split - 7, cpu_line(s.hw, split - 7), INK)
     text(mut g, 4, 5, split - 7, gpu_line(s.hw.gpu, split - 7), PURPLE)
@@ -214,7 +216,7 @@ priv fn cpu_panel(mut g: terminal.Grid, s: State, h: u64) {
 }
 
 priv fn memory_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
-    panel(mut g, x, y, w, h, "memory${stale(s.data.mem_stale)}", PURPLE)
+    panel(mut g, x, y, w, h, "2 memory${stale(s.data.mem_stale)}", PURPLE, s.focus is .Mem)
     let mem = s.data.mem
     text(mut g, x + 2, y + 1, w - 4, "RAM  ${amount(mem.used)} / ${human(mem.total)}", INK)
     meter(mut g, x + 2, y + 2, w - 4, ratio(mem.used ?? 0, mem.total), PURPLE)
@@ -255,9 +257,9 @@ priv fn root_rows(mut g: terminal.Grid, s: State, x: u64, y: u64, width: u64, ro
 }
 
 priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
-    let title: str = "network"
-    if s.shown is .Some(id) { title = "network · ${terminal.sanitize_visible(id.name)}" }
-    panel(mut g, x, y, w, h, title, GREEN)
+    let title: str = "3 network"
+    if s.shown is .Some(id) { title = "3 network · ${terminal.sanitize_visible(id.name)}" }
+    panel(mut g, x, y, w, h, title, GREEN, s.focus is .Net)
     if !s.data.net_ok { text(mut g, x + 2, y + 2, w - 4, "network data unavailable", MUTED); return }
     let .Some(id) = s.shown else { text(mut g, x + 2, y + 2, w - 4, "No active interface", MUTED); return }
     let .Some(index) = find_nic(s.data.nics, id) else {
@@ -276,20 +278,27 @@ priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h:
 
 priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
     let sorts = ["cpu", "memory", "name"]
-    panel(mut g, x, y, w, h, "processes · ${s.data.procs.len()} · ${sorts[s.sort]} ↓${stale(s.data.procs_stale)}", GOLD)
+    let query = active_query(s)
+    let list = matching(s.data.procs, query)
+    let count_text = if query == "" { "${list.len()}" } else { "${list.len()}/${s.data.procs.len()}" }
+    // `flat` states that there is no tree; it sits last so a narrow panel cuts it first.
+    panel(mut g, x, y, w, h, "4 processes · $count_text · ${sorts[s.sort]} ↓${stale(s.data.procs_stale)} · flat", GOLD, s.focus is .Proc)
     let user_width: u64 = if w >= 56 { 10 } else { 0 }
     let command_width = w - 35 - user_width
     text(mut g, x + 2, y + 1, w - 4, "    PID  COMMAND", MUTED)
     if user_width > 0 { text(mut g, x + 11 + command_width, y + 1, user_width - 1, " USER", MUTED) }
     text(mut g, x + w - 23, y + 1, 21, " S    CPU%        MEM", MUTED)
     let count = process_capacity(g.rows)
-    let total = s.data.procs.len()
-    if total == 0 { return }
+    let total = list.len()
+    if total == 0 {
+        if query != "" { text(mut g, x + 2, y + 2, w - 4, "No matching processes", MUTED) }
+        return
+    }
     let rank = std.num.min(s.rank, total - 1)
     let start = viewport(s.offset, rank, total, count)
     let end = std.num.min(total, start + count)
     for i in start..end {
-        let p = s.data.procs[i]
+        let p = s.data.procs[list[i]]
         let row = y + 2 + i - start
         let chosen = i == rank
         let ground = if chosen { SELECTED } else { BG }
@@ -309,6 +318,16 @@ priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h:
     let range = " ${rank + 1} of $total · rows ${start + 1}-$end "
     let width = std.text.str_width(range)
     if width + 4 <= w { text(mut g, x + w - 2 - width, y + h - 1, width, range, GOLD) }
+}
+
+// The end of `value` that fits in `width` cells, so the cursor after it stays in view.
+priv fn tail(value: str, width: u64) -> str {
+    let start: u64 = 0
+    while start < value.len() && std.text.str_width(value[start..value.len()]) > width {
+        start += 1
+        while !value.is_char_boundary(start) { start += 1 }
+    }
+    value[start..value.len()].clone()
 }
 
 priv fn link_state(up: Option<bool>) -> str {
@@ -354,6 +373,157 @@ priv fn picker(mut g: terminal.Grid, s: State) {
     }
 }
 
+priv fn inspector_width(cols: u64) -> u64 { std.num.min(100, delta(cols, 4)) }
+
+// `value` broken into lines of at most `width` cells, wherever a line fills up.
+priv fn wrap(mut lines: Vec<str>, value: str, width: u64) {
+    let line: str = ""
+    let cells: u64 = 0
+    for c in value.chars() {
+        let next: str = ""
+        std.text.push_scalar(mut next, c)
+        let size = std.text.str_width(next)
+        if cells + size > width && line != "" {
+            lines.push(line.clone())
+            line = ""
+            cells = 0
+        }
+        line.push(next)
+        cells += size
+    }
+    if line != "" { lines.push(move line) }
+}
+
+priv fn elapsed(seconds: u64) -> str {
+    let days = seconds / 86400
+    let clock = "${seconds / 3600 % 24}h ${seconds % 3600 / 60}m ${seconds % 60}s"
+    if days == 0 { move clock } else { "${days}d $clock" }
+}
+
+priv fn known(value: Option<u64>) -> str {
+    let .Some(n) = value else { return "--" }
+    "$n"
+}
+
+// The popup's text, wrapped to `width`. Numbers come from the sampled row, so they freeze
+// with the list while paused.
+pub fn inspector_lines(s: State, width: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let .Some(found) = s.detail else { return move lines }
+    lines.push("PID      ${found.pid}")
+    let row = row_of(s.data.procs, found.pid, found.started)
+    let .Some(index) = row else {
+        lines.push("Program  ${found.name}")
+        lines.push("")
+        lines.push("Process exited")
+        return move lines
+    }
+    if found.exited {
+        lines.push("Program  ${found.name}")
+        lines.push("")
+        lines.push("Process exited")
+        return move lines
+    }
+    let p = s.data.procs[index]
+    let owner: str = "--"
+    if p.uid is .Some(uid) { owner = "${p.user} (UID $uid)" }
+    let age: str = "--"
+    if p.age is .Some(seconds) { age = elapsed(seconds) }
+    lines.push("Parent   ${known(p.ppid)}")
+    lines.push("Program  ${p.name}")
+    lines.push("Owner    $owner")
+    lines.push("State    ${p.state}")
+    lines.push("CPU      ${reading(p.cpu)}")
+    lines.push("Memory   ${human(p.rss)} resident")
+    lines.push("Threads  ${known(p.threads)}")
+    lines.push("Running  $age")
+    lines.push("")
+    lines.push("Command line")
+    if !found.read {
+        lines.push("reading…")
+    } else if found.command is .Some(command) {
+        if command == "" { lines.push("(none)") }
+        wrap(mut lines, command, width)
+        if found.truncated { lines.push("[truncated at 8 KiB]") }
+    } else {
+        lines.push("unavailable")
+    }
+    move lines
+}
+
+priv const HELP_WIDTH: u64 = 62
+
+pub fn help_lines(s: State) -> Vec<str> {
+    let lines: Vec<str> = [
+        "q / Ctrl-C    Quit and restore the terminal", "space         Pause / resume sampling",
+        "1 2 3 4       Focus cpu / memory / network / processes", "↑↓ / j k      Select a process (process focus)",
+        "Enter         Inspect the selected process", "/             Filter by name, PID or user",
+        "c / m / n     Sort by CPU / memory / name", "i             Choose the network interface",
+        "Esc           Clear the filter; close a popup", "?             Open / close this help", "",
+        "Filter: Enter apply, Esc cancel, Ctrl-U clear.", "Sizes and rates are binary: 1 KiB = 1024 B.",
+        "CPU is sampled from deltas; process 100% is one core.", "Network shows one interface, never a sum.",
+        "Auto follows the default route; i pins one.", "~ marks a requested clock. SoC power includes the CPU.",
+        "Read-only Linux /proc monitor. No process control."
+    ]
+    wrap(mut lines, cpu_sources(s.hw), HELP_WIDTH - 4)
+    wrap(mut lines, gpu_sources(s.hw.gpu), HELP_WIDTH - 4)
+    move lines
+}
+
+// Keeps the scroll position of help or the process popup within its text at this size.
+pub fn bound_scroll(mut s: State, cols: u64, rows: u64) {
+    if table_rows(cols, rows) == 0 { return }
+    let total = match s.mode {
+        .Inspect => inspector_lines(s, delta(inspector_width(cols), 4)).len(),
+        .Help => help_lines(s).len(),
+        _ => return
+    }
+    s.scroll = std.num.min(s.scroll, delta(total, delta(rows, 6)))
+}
+
+// A centred box at most `rows - 4` high showing `lines` from the scroll position.
+priv fn popup(mut g: terminal.Grid, s: State, w: u64, lines: Vec<str>, title: str, color: u32) {
+    let visible = std.num.min(lines.len(), g.rows - 6)
+    let h = visible + 2
+    let x = (g.cols - w) / 2
+    let y = (g.rows - h) / 2
+    let start = std.num.min(s.scroll, lines.len() - visible)
+    terminal.clear_rect(mut g, terminal.rect(x, y, w, h), pen(INK))
+    panel(mut g, x, y, w, h, title, color)
+    for i in 0..visible { text(mut g, x + 2, y + 1 + i, w - 4, lines[start + i], INK) }
+    if visible < lines.len() {
+        let range = " lines ${start + 1}-${start + visible} of ${lines.len()} "
+        let width = std.text.str_width(range)
+        text(mut g, x + w - 2 - width, y + h - 1, width, range, color)
+    }
+}
+
+// The hints that fit in `width` cells, in order of importance.
+priv fn rail(hints: Vec<str>, width: u64) -> str {
+    let out: str = ""
+    for hint in hints {
+        let next = if out == "" { hint.clone() } else { "$out  $hint" }
+        if std.text.str_width(next) > width { break }
+        out = move next
+    }
+    move out
+}
+
+priv fn footer(s: State, width: u64) -> str {
+    let hints: Vec<str> = match s.mode {
+        .Picker => ["↑↓ choose", "Enter apply", "Esc cancel", "Ctrl-C quit"],
+        .Filter => ["type to filter", "Enter apply", "Esc cancel", "^U clear", "Ctrl-C quit"],
+        .Inspect => ["↑↓ scroll", "Enter/Esc close", "Ctrl-C quit"],
+        .Help => ["↑↓ scroll", "Esc/? close", "Ctrl-C quit"],
+        .Normal => match s.focus {
+            .Proc => ["q quit", "/ filter", "? help", "↑↓ select", "Enter inspect", "c/m/n sort", "1-4 focus", "i interface", "space pause"],
+            .Net => ["q quit", "/ filter", "? help", "i interface", "1-4 focus", "space pause", "c/m/n sort"],
+            _ => ["q quit", "/ filter", "? help", "1-4 focus", "space pause", "c/m/n sort", "i interface"]
+        }
+    }
+    rail(hints, width)
+}
+
 pub fn process_capacity(rows: u64) -> u64 {
     delta(rows, std.num.clamp(rows / 3, 8, 14) + 9)
 }
@@ -368,8 +538,8 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     terminal.clear_rect(mut g, terminal.rect(0, 0, g.cols, g.rows), pen(INK))
     if table_rows(g.cols, g.rows) == 0 {
         text(mut g, 1, 1, delta(g.cols, 2), "btop / blood", CYAN)
-        // The picker consumes q.
-        let quit = if s.mode is .Picker { "Ctrl-C" } else { "q" }
+        // Every open mode consumes q.
+        let quit = if s.mode is .Normal { "q" } else { "Ctrl-C" }
         text(mut g, 1, 3, delta(g.cols, 2), "Resize to at least 80 × 24. Press $quit to quit.", INK)
         return
     }
@@ -391,22 +561,18 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     memory_panel(mut g, s, 1, y, left, mem_h)
     network_panel(mut g, s, 1, y + mem_h, left, h - mem_h)
     process_panel(mut g, s, left + 2, y, g.cols - left - 3, h)
-    let hints = if s.mode is .Picker {
-        "↑↓ choose  Enter apply  Esc cancel  Ctrl-C quit"
-    } else {
-        "q quit  space pause  c/m/n sort  ↑↓ select  i interface  ? help"
-    }
-    text(mut g, 3, g.rows - 2, g.cols - 6, hints, MUTED)
+    text(mut g, 3, g.rows - 2, g.cols - 6, footer(s, g.cols - 6), MUTED)
     text(mut g, 3, g.rows - 1, g.cols - 6, load_reading(s.data.load), MUTED)
-    if s.mode is .Picker { picker(mut g, s) }
-    if s.mode is .Help {
-        let x = (g.cols - 62) / 2
-        let y0 = (g.rows - 16) / 2
-        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 16), pen(INK))
-        panel(mut g, x, y0, 62, 16, "keys & metrics", CYAN)
-        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Select a process", "i             Choose the network interface", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "~ marks a requested clock. SoC power includes the CPU.", "Read-only Linux /proc monitor. No process control."]
-        for i in 0..lines.len() { text(mut g, x + 2, y0 + 1 + i, 58, lines[i], if i < 6 { INK } else { MUTED }) }
-        text(mut g, x + 2, y0 + 1 + lines.len(), 58, cpu_sources(s.hw), MUTED)
-        text(mut g, x + 2, y0 + 2 + lines.len(), 58, gpu_sources(s.hw.gpu), MUTED)
+    let query = active_query(s)
+    if s.mode is .Filter {
+        text(mut g, 28, g.rows - 1, g.cols - 31, "filter /${tail(query, g.cols - 40)}▏", GOLD)
+    } else if query != "" {
+        text(mut g, 28, g.rows - 1, g.cols - 31, "filter /${tail(query, g.cols - 52)}  Esc clears", GOLD)
     }
+    if s.mode is .Picker { picker(mut g, s) }
+    if s.mode is .Inspect {
+        let w = inspector_width(g.cols)
+        popup(mut g, s, w, inspector_lines(s, w - 4), if s.paused { "process · paused, values frozen" } else { "process" }, GOLD)
+    }
+    if s.mode is .Help { popup(mut g, s, HELP_WIDTH, help_lines(s), "keys & metrics", CYAN) }
 }
