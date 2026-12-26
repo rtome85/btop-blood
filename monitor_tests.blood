@@ -300,11 +300,11 @@ test "memory panel shows disabled swap and unknowns, and fits the minimum size" 
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
     draw(mut screen.grid, state)
     let wide = grid_text(screen.grid)
-    assert wide.contains("swap   disabled") && wide.contains("Free    1.0 GiB") && wide.contains("Cache   2.0 GiB")
+    assert wide.contains("swap   disabled") && wide.contains("Free      1.0 GiB") && wide.contains("Cache     2.0 GiB")
     state.data.mem = Memory { total: 1024 }
     draw(mut screen.grid, state)
     let unknown = grid_text(screen.grid)
-    assert unknown.contains("Total   1.0 KiB") && unknown.contains("Used    --") && unknown.contains("swap   -- / --") && unknown.contains("Avail   --")
+    assert unknown.contains("Total     1.0 KiB") && unknown.contains("Used           --") && unknown.contains("swap   -- / --") && unknown.contains("Avail          --")
     screen.fit(80, 24)
     draw(mut screen.grid, state)
     let small = grid_text(screen.grid)
@@ -1096,7 +1096,7 @@ test "numbers keep their last digit and unit at every reference size" {
         for line in out.lines() { assert line.ends_with("  ") }
     }
     let full = screen_text(state, 144, 44)
-    for part in ["1023.9 GiB", "1023.9G / 1023.9G", "1023.9 GiB/s", "load  123.45  123.45  123.45", "16 logical cores", "C15 ", "disks · nvme0n1p2", "1023.0 KiB/s", "User", "a-long-use"] {
+    for part in ["1023.9 GiB", "1023.9G/1023.9G", "1023.9 GiB/s", "load  123.45  123.45  123.45", "16 logical cores", "C15 ", "disks · nvme0n1p2", "1023.0 KiB/s", "User", "a-long-use"] {
         assert full.contains(part)
     }
     let small = screen_text(state, 80, 24)
@@ -1110,13 +1110,15 @@ test "memory and network follow the frame's columns and rows at the reference si
     state.rx_history = [Point { at: 1000000000, value: .Some(3145728) }]
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 144, 44)
     draw(mut screen.grid, state)
-    assert span(screen.grid, 4, 19, 5) == "Total" && span(screen.grid, 15, 19, 10) == "1023.9 GiB"
-    assert span(screen.grid, 4, 20, 4) == "Used" && span(screen.grid, 4, 23, 5) == "Avail" && span(screen.grid, 4, 25, 4) == "Free"
-    // Each meter sits right under its reading, with the blank row after it.
-    assert span(screen.grid, 4, 21, 1) == "▄" && span(screen.grid, 4, 22, 5) == "     "
-    assert span(screen.grid, 30, 22, 1) == "▄" && span(screen.grid, 30, 23, 4) == "    " && span(screen.grid, 30, 25, 1) == "▄"
-    assert span(screen.grid, 28, 19, 1) == "│" && span(screen.grid, 30, 19, 5) == "disks" && span(screen.grid, 30, 21, 6) == "/ root"
-    assert span(screen.grid, 30, 24, 4) == "swap" && span(screen.grid, 30, 27, 4) == "read" && span(screen.grid, 30, 28, 5) == "write"
+    assert span(screen.grid, 4, 19, 5) == "Total" && span(screen.grid, 12, 19, 10) == "1023.9 GiB"
+    assert span(screen.grid, 4, 21, 4) == "Used" && span(screen.grid, 4, 24, 5) == "Avail" && span(screen.grid, 4, 27, 4) == "Free"
+    // The second column is as wide as the first and shares its rows.
+    assert span(screen.grid, 30, 19, 1) == "│" && span(screen.grid, 33, 19, 5) == "disks" && span(screen.grid, 33, 21, 6) == "/ root"
+    assert span(screen.grid, 33, 24, 4) == "swap" && span(screen.grid, 33, 27, 4) == "read" && span(screen.grid, 33, 28, 5) == "write"
+    assert span(screen.grid, 27, 22, 1) == "▄" && span(screen.grid, 56, 22, 1) == "▄"
+    // Each meter sits right under its reading, with a blank row after it.
+    assert span(screen.grid, 4, 22, 1) == "▄" && span(screen.grid, 4, 23, 5) == "     "
+    assert span(screen.grid, 33, 22, 1) == "▄" && span(screen.grid, 33, 23, 4) == "    " && span(screen.grid, 33, 25, 1) == "▄"
     assert !screen_text(state, 144, 44).contains("  avail")
     assert span(screen.grid, 4, 32, 6) == "4M  ──" && span(screen.grid, 5, 38, 1) == "0" && span(screen.grid, 8, 39, 4) == "-60s"
     assert span(screen.grid, 37, 32, 10) == "↓ download" && span(screen.grid, 37, 36, 1) == "↑" && span(screen.grid, 37, 37, 5) != "     "

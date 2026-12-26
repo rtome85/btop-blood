@@ -171,7 +171,7 @@ test "root traffic is labelled with its device, and N/A is explicit" {
     let state = measured()
     state.hw.io = RootIo { device: "dm-0", read_rate: .Some(524288), write_rate: .Some(1024) }
     let wide = rendered(state, 120, 40)
-    assert wide.contains("disks · dm-0") && wide.contains("read    512.0 KiB/s") && wide.contains("write   1.0 KiB/s")
+    assert wide.contains("disks · dm-0") && wide.contains("read   512.0 KiB/s") && wide.contains("write  1.0 KiB/s")
     assert rendered(state, 100, 30).contains("R 512.0 KiB/s W 1.0 KiB/s")
     state.hw.io = RootIo { reason: "overlay" }
     state.hw.root = .None
