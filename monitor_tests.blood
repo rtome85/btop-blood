@@ -10,9 +10,13 @@ priv fn fixture() -> State {
             cache: .Some(2 * 1024 * 1024 * 1024), swap_total: .Some(0), swap_free: .Some(0), swap_used: .Some(0)
         },
         procs: [Process { pid: 42, name: "worker", state: "S", ticks: 150, started: 500, rss: 16384, cpu: .Some(250) }],
-        net_ok: true, rx_rate: 4096, tx_rate: 1024
+        net_ok: true, rx_rate: .Some(4096), tx_rate: .Some(1024)
     }
-    state.history = [100, 800, 425]
+    state.history = [
+        Point { at: 1000000000, value: .Some(100) },
+        Point { at: 2000000000, span: 1000000000, value: .Some(800) },
+        Point { at: 3000000000, span: 1000000000, value: .Some(425) }
+    ]
     move state
 }
 
@@ -112,7 +116,7 @@ test "sampling computes deltas, detects PID reuse and skips vanished processes" 
                 Process { pid: 43, name: "reused", state: "S", ticks: 100, started: 1, rss: 0 }
             ]
         }
-        let next = sample(previous)?
+        let next = sample(previous, false)?
         assert (next.cpus[0].usage ?? 0) == 500
         assert next.procs.len() == 2
         for p in next.procs {
@@ -122,7 +126,7 @@ test "sampling computes deltas, detects PID reuse and skips vanished processes" 
         assert next.mem.total == 102400
         assert (next.mem.available ?? 0) == 25600
         assert next.net.rx == 2000
-        assert next.rx_rate == 0
+        assert next.rx_rate.is_none()
     }
 }
 
@@ -158,9 +162,12 @@ test "missing required CPU data fails before calculating process deltas" {
         std.sys.Fs.make_dir_all("/proc")?
         std.sys.write_text("/proc/stat", "intr 123\n")?
         std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
-        let previous = fixture()
-        let result: Option<Snapshot> = try sample(previous.data)
+        let result: Option<Snapshot> = try sample(Snapshot {}, false)
         assert result.is_none()
+        std.sys.write_text("/proc/stat", "cpu 1 0 0 1 0 0 0 0\n")?
+        std.sys.write_text("/proc/meminfo", "MemFree: 100 kB\n")?
+        let no_total: Option<Snapshot> = try sample(Snapshot {}, false)
+        assert no_total.is_none()
     }
 }
 
@@ -198,16 +205,16 @@ test "cores compare by id across reordering and hotplug" {
         std.sys.Fs.make_dir_all("/proc")?
         std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
         std.sys.write_text("/proc/stat", "cpu 100 0 0 100 0 0 0 0\ncpu2 50 0 0 50 0 0 0 0\ncpu0 50 0 0 50 0 0 0 0\n")?
-        let first = sample(Snapshot {})?
+        let first = sample(Snapshot {}, false)?
         assert first.cpus[0].usage.is_none()
         assert (first.cpus[1].id ?? 9) == 0 && (first.cpus[2].id ?? 9) == 2
         std.sys.write_text("/proc/stat", "cpu 200 0 0 200 0 0 0 0\ncpu0 100 0 0 50 0 0 0 0\ncpu2 50 0 0 100 0 0 0 0\n")?
-        let second = sample(first)?
+        let second = sample(first, false)?
         assert (second.cpus[0].usage ?? 0) == 500
         assert (second.cpus[1].usage ?? 0) == 1000
         assert (second.cpus[2].usage ?? 9) == 0
         std.sys.write_text("/proc/stat", "cpu 300 0 0 300 0 0 0 0\ncpu0 150 0 0 100 0 0 0 0\ncpu3 900 0 0 900 0 0 0 0\n")?
-        let third = sample(second)?
+        let third = sample(second, false)?
         assert third.cpus[0].usage.is_none()
         assert (third.cpus[1].usage ?? 0) == 500
         assert (third.cpus[2].id ?? 9) == 3 && third.cpus[2].usage.is_none()
@@ -289,4 +296,118 @@ test "memory panel shows disabled swap and unknowns, and fits the minimum size" 
     draw(mut screen.grid, state)
     let small = grid_text(screen.grid)
     assert small.contains("RAM  --") && !small.contains("cache")
+}
+
+priv const SECOND: u64 = 1000000000
+
+priv fn series(values: Vec<Option<u64>>) -> Vec<Point> {
+    let history: Vec<Point> = []
+    for i in 0..values.len() { record(mut history, (i + 1) * SECOND, values[i]) }
+    move history
+}
+
+priv fn shown(columns: Vec<Option<u64>>) -> str {
+    let out: str = ""
+    for c in columns {
+        if c is .Some(v) { out.push("$v ") } else { out.push("- ") }
+    }
+    move out
+}
+
+test "history buckets elapsed time, keeping peaks, gaps and an empty start" {
+    let history: Vec<Point> = []
+    record(mut history, 100 * SECOND, .Some(1))
+    record(mut history, 110 * SECOND, .Some(900))
+    record(mut history, 111 * SECOND, .Some(200))
+    record(mut history, 130 * SECOND, .None)
+    record(mut history, 160 * SECOND, .Some(300))
+    // Window 100..160: the point at 100 has aged out, and 111..130 is a gap.
+    assert shown(bucket(history, 6)) == "900 200 - 300 300 300 "
+    assert shown(bucket(series([.Some(5), .Some(7)]), 4)) == "- - - 7 "
+    assert shown(bucket(series([]), 3)) == "- - - "
+    assert bucket(history, 0).len() == 0
+}
+
+test "wide graphs have no holes between one-second samples" {
+    let history: Vec<Point> = []
+    for i in 0..=60 { record(mut history, (i + 1) * SECOND, .Some(10)) }
+    for c in bucket(history, 150) { assert (c ?? 0) == 10 }
+}
+
+test "history keeps at most 180 points and drawing adds none" {
+    let history: Vec<Point> = []
+    for i in 0..400 { record(mut history, i * SECOND, .Some(1)) }
+    assert history.len() == 180
+    assert history[0].at == 220 * SECOND
+    let state = fixture()
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+    draw(mut screen.grid, state)
+    screen.fit(80, 24)
+    draw(mut screen.grid, state)
+    assert state.history.len() == 3
+}
+
+priv fn proc_fixture(ticks: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("/proc/stat", "cpu $ticks 0 0 $ticks 0 0 0 0\ncpu0 $ticks 0 0 $ticks 0 0 0 0\n")?
+}
+
+test "a failed required read goes stale, leaves a gap and warms up after recovery" {
+    provide { std.sys.MemFs, Pages } {
+        std.sys.Fs.make_dir_all("/proc")?
+        std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\nMemAvailable: 40 kB\n")?
+        proc_fixture(100)?
+        let state = State {}
+        refresh(mut state)?
+        proc_fixture(200)?
+        refresh(mut state)?
+        assert (state.data.cpus[0].usage ?? 0) == 500
+
+        std.sys.write_text("/proc/stat", "broken\n")?
+        std.sys.write_text("/proc/meminfo", "broken\n")?
+        refresh(mut state)?
+        assert state.data.cpu_stale && state.data.mem_stale
+        assert (state.data.cpus[0].usage ?? 0) == 500
+        assert state.data.mem.total == 102400
+        assert state.history[state.history.len() - 1].value.is_none()
+        assert state.data.net_ok == false && state.data.load.is_none() && state.data.uptime.is_none()
+        let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 80, 24)
+        draw(mut screen.grid, state)
+        let out = grid_text(screen.grid)
+        assert out.contains("STALE") && !out.contains("LIVE") && out.contains("memory · STALE")
+
+        std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
+        proc_fixture(300)?
+        refresh(mut state)?
+        assert !state.data.cpu_stale && !state.data.mem_stale
+        assert state.data.cpus[0].usage.is_none() && state.data.cpus[1].usage.is_none()
+        proc_fixture(400)?
+        refresh(mut state)?
+        assert (state.data.cpus[0].usage ?? 0) == 500
+    }
+}
+
+test "resuming warms up instead of averaging the pause" {
+    provide { std.sys.MemFs, Pages } {
+        std.sys.Fs.make_dir_all("/proc/net")?
+        std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
+        std.sys.write_text("/proc/net/dev", "eth0: 100 0 0 0 0 0 0 0 100\n")?
+        proc_fixture(100)?
+        let state = State {}
+        refresh(mut state)?
+        let space: terminal.Event = .Key { code: ' ', mods: 0, kind: terminal.KEY_PRESS }
+        let _ = handle(mut state, space, 7)
+        assert state.paused && !state.rebase
+        let _ = handle(mut state, .Key { code: ' ', mods: 0, kind: terminal.KEY_PRESS }, 7)
+        assert !state.paused && state.rebase
+        std.sys.write_text("/proc/net/dev", "eth0: 9000 0 0 0 0 0 0 0 9000\n")?
+        proc_fixture(900)?
+        refresh(mut state)?
+        assert !state.rebase
+        assert state.data.cpus[0].usage.is_none() && state.data.rx_rate.is_none()
+        assert state.history[state.history.len() - 1].value.is_none()
+        proc_fixture(1000)?
+        refresh(mut state)?
+        assert (state.data.cpus[0].usage ?? 0) == 500
+        assert (state.data.rx_rate ?? 9) == 0
+    }
 }

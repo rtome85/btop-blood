@@ -29,6 +29,18 @@ pub fn amount(bytes: Option<u64>) -> str {
     human(value)
 }
 
+pub fn speed(rate: Option<u64>) -> str {
+    let .Some(value) = rate else { return "--" }
+    "${human(value)}/s"
+}
+
+priv fn stale(flag: bool) -> str { if flag { " · STALE" } else { "" } }
+
+priv fn status(s: State) -> str {
+    let old = s.data.cpu_stale || s.data.mem_stale
+    if s.paused { if old { "PAUSED · STALE" } else { "PAUSED" } } else if old { "STALE" } else { "LIVE · 1s" }
+}
+
 pub fn load_reading(load: Option<Load>) -> str {
     let .Some(l) = load else { return "load --" }
     "load ${hundredth(l.one)} ${hundredth(l.five)} ${hundredth(l.fifteen)}"
@@ -61,12 +73,13 @@ priv fn meter(mut g: terminal.Grid, x: u64, y: u64, width: u64, usage: u64, colo
     for i in 0..width { text(mut g, x + i, y, 1, if i < filled { "━" } else { "╌" }, if i < filled { color } else { 0x263344 }) }
 }
 
-priv fn graph(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, history: Vec<u64>) {
-    let count = std.num.min(w, history.len())
+priv fn graph(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, history: Vec<Point>) {
+    let columns = bucket(history, w)
     let glyphs = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
     for col in 0..w {
-        let usage = if col + count >= w { history[history.len() - count + col + count - w] } else { 0 }
-        let level = std.num.min(1000, usage) * h * 8 / 1000
+        let .Some(usage) = columns[col] else { continue }
+        // A measured zero keeps a baseline so it stays distinct from a gap.
+        let level = std.num.max(1, std.num.min(1000, usage) * h * 8 / 1000)
         for row in 0..h {
             let amount = std.num.min(8, delta(level, (h - row - 1) * 8))
             text(mut g, x + col, y + row, 1, glyphs[amount], if row < h / 3 { GOLD } else { CYAN })
@@ -78,7 +91,7 @@ priv fn cpu_panel(mut g: terminal.Grid, s: State, h: u64) {
     let w = g.cols
     let split = w / 2
     let usage = s.data.cpus[0].usage
-    panel(mut g, 1, 2, w - 2, h, "cpu · ${delta(s.data.cpus.len(), 1)} logical", CYAN)
+    panel(mut g, 1, 2, w - 2, h, "cpu · ${delta(s.data.cpus.len(), 1)} logical${stale(s.data.cpu_stale)}", CYAN)
     text(mut g, 4, 3, split - 7, s.model, INK)
     text(mut g, 4, 5, split - 8, "TOTAL  ${reading(usage)}", CYAN)
     meter(mut g, 4, 6, split - 8, usage ?? 0, CYAN)
@@ -98,7 +111,7 @@ priv fn cpu_panel(mut g: terminal.Grid, s: State, h: u64) {
 }
 
 priv fn memory_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
-    panel(mut g, x, y, w, h, "memory", PURPLE)
+    panel(mut g, x, y, w, h, "memory${stale(s.data.mem_stale)}", PURPLE)
     let mem = s.data.mem
     text(mut g, x + 2, y + 1, w - 4, "RAM  ${amount(mem.used)} / ${human(mem.total)}", INK)
     meter(mut g, x + 2, y + 2, w - 4, ratio(mem.used ?? 0, mem.total), PURPLE)
@@ -115,8 +128,8 @@ priv fn memory_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: 
 priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
     panel(mut g, x, y, w, h, "network", GREEN)
     if !s.data.net_ok { text(mut g, x + 2, y + 2, w - 4, "network data unavailable", MUTED); return }
-    text(mut g, x + 2, y + 1, w - 4, "↓  ${human(s.data.rx_rate)}/s", GREEN)
-    text(mut g, x + 2, y + 2, w - 4, "↑  ${human(s.data.tx_rate)}/s", CYAN)
+    text(mut g, x + 2, y + 1, w - 4, "↓  ${speed(s.data.rx_rate)}", GREEN)
+    text(mut g, x + 2, y + 2, w - 4, "↑  ${speed(s.data.tx_rate)}", CYAN)
     text(mut g, x + 2, y + 3, w - 4, "RX total  ${human(s.data.net.rx)}", MUTED)
     if h > 5 { text(mut g, x + 2, y + 4, w - 4, "TX total  ${human(s.data.net.tx)}", MUTED) }
     if h > 7 { text(mut g, x + 2, y + 6, w - 4, "all interfaces · excludes lo", MUTED) }
@@ -124,7 +137,7 @@ priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h:
 
 priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
     let sorts = ["cpu", "memory", "name"]
-    panel(mut g, x, y, w, h, "processes · ${s.data.procs.len()} · ${sorts[s.sort]} ↓", GOLD)
+    panel(mut g, x, y, w, h, "processes · ${s.data.procs.len()} · ${sorts[s.sort]} ↓${stale(s.data.procs_stale)}", GOLD)
     let command_width = w - 35
     text(mut g, x + 2, y + 1, w - 4, "    PID  COMMAND", MUTED)
     text(mut g, x + w - 23, y + 1, 21, " S    CPU%        MEM", MUTED)
@@ -152,9 +165,13 @@ pub fn draw(mut g: terminal.Grid, s: State) {
         return
     }
     text(mut g, 3, 0, 22, "▟ btop / blood", CYAN)
-    let hours = s.data.uptime / 3600
-    let minutes = (s.data.uptime % 3600) / 60
-    text(mut g, 25, 0, g.cols - 28, "${s.host}  ·  up ${hours}h ${minutes}m  ·  ${if s.paused { "PAUSED" } else { "LIVE · 1s" }}", MUTED)
+    let up: str = "--"
+    if s.data.uptime is .Some(seconds) { up = "${seconds / 3600}h ${seconds % 3600 / 60}m" }
+    // Status and clock are right-aligned so a long hostname cannot push them off screen.
+    let right = "${status(s)}  ${s.clock}"
+    let start = delta(g.cols, std.text.str_width(right) + 3)
+    text(mut g, 25, 0, delta(start, 27), "${s.host}  ·  up $up", MUTED)
+    text(mut g, start, 0, delta(g.cols, start), right, if s.data.cpu_stale || s.data.mem_stale { GOLD } else { MUTED })
     let cpu_h = std.num.clamp(g.rows / 3, 8, 14)
     cpu_panel(mut g, s, cpu_h)
     let y = 3 + cpu_h
