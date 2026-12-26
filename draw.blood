@@ -225,11 +225,11 @@ priv fn soc_power(gpu: Option<Gpu>) -> str {
 }
 
 // Clock, temperature and power, tightened to fit so no unit is cut off.
-pub fn cpu_line(hw: Hardware, width: u64) -> str {
+pub fn cpu_line(hw: Hardware, width: u64, gap: str = "  ") -> str {
     let clock = hertz(hw.frequency)
     let temp = cpu_degrees(hw.cpu_temp)
     let watts = soc_power(hw.gpu)
-    let long = "$clock  $temp  $watts"
+    let long = "$clock$gap$temp$gap$watts"
     if std.text.str_width(long) <= width { return move long }
     "${clock.replace(" GHz", "GHz")} $temp ${watts.replace(" W", "W")}"
 }
@@ -310,45 +310,65 @@ priv fn gpu_strip(mut g: terminal.Grid, gpu: Option<Gpu>, x: u64, y: u64, width:
         if found.vram_total is .Value(total) { memory = "${gibibytes(used)}/${gibibytes(total)}G" }
     }
     let readings = "${load_percent(found.busy)}  $memory  ${degrees(found.temp)}"
-    let name = std.num.min(width_of(found.name), delta(width, width_of(readings) + 7))
+    let size = width_of(readings)
+    let name = std.num.min(width_of(found.name), delta(width, size + 7))
     text(mut g, x, y, 3, "GPU", MUTED)
     text(mut g, x + 5, y, name, found.name, INK)
-    // The meter takes what the name leaves, or nothing when that is too little to read.
-    let bar = delta(width, name + width_of(readings) + 9)
+    // The meter starts at the frame's column, or after a longer name, and is left out when
+    // what remains is too little to read.
+    let from = std.num.max(x + 21, x + 7 + name)
+    let bar = std.num.min(17, delta(x + width, from + 2 + size))
+    if bar < 4 { right(mut g, x, y, width, readings, GREEN); return }
     let used: u64 = 0
     if found.busy is .Value(tenths) { used = tenths.to_u64() }
-    if bar >= 4 { meter(mut g, x + 7 + name, y, bar, used, GREEN) }
-    right(mut g, x, y, width, readings, GREEN)
+    meter(mut g, from, y, bar, used, GREEN)
+    text(mut g, from + bar + 2, y, size, readings, GREEN)
 }
 
-// Cores in up to four columns, spread onto every other row when there is room.
-priv fn core_grid(mut g: terminal.Grid, cpus: Vec<Cpu>, x: u64, y: u64, width: u64, rows: u64) -> u64 {
+// Cores in up to four columns, spread onto every other row when there is room. The full profile
+// has seven-cell meters and whole percentages; the compact one keeps a decimal.
+priv fn core_grid(mut g: terminal.Grid, cpus: Vec<Cpu>, x: u64, y: u64, width: u64, rows: u64, full: bool) -> u64 {
     let cores = delta(cpus.len(), 1)
-    let across = std.num.clamp(width / 16, 1, 4)
+    let across = std.num.clamp(width / if full { 13 } else { 16 }, 1, 4)
     let cell = width / across
     let visible = std.num.min(cores, rows * across)
     let step: u64 = if (visible + across - 1) / across * 2 <= rows + 1 { 2 } else { 1 }
     for i in 0..visible {
-        let cx = x + (i % across) * cell
+        let cx = x + (i % across) * width / across
         let cy = y + i / across * step
         let core = cpus[i + 1]
         text(mut g, cx, cy, 4, "C${core.id ?? i}", MUTED)
-        meter(mut g, cx + 4, cy, delta(cell, 12), core.usage ?? 0, PURPLE)
-        text(mut g, cx + delta(cell, 8), cy, 6, pad(reading(core.usage), 6), INK)
+        if full {
+            let bar = std.num.min(7, delta(cell, 9))
+            meter(mut g, cx + 4, cy, bar, core.usage ?? 0, PURPLE)
+            let share: str = "--"
+            if core.usage is .Some(tenths) { share = "${(tenths + 5) / 10}%" }
+            text(mut g, cx + 5 + bar, cy, 4, pad(share, 3), PURPLE)
+        } else {
+            meter(mut g, cx + 4, cy, delta(cell, 12), core.usage ?? 0, PURPLE)
+            text(mut g, cx + delta(cell, 8), cy, 6, pad(reading(core.usage), 6), PURPLE)
+        }
     }
     visible
 }
 
 // The full profile scales and dates the trace; the compact one gives it every cell.
 priv fn cpu_plot(mut g: terminal.Grid, s: State, full: bool, x: u64, y: u64, width: u64, height: u64) {
-    let left: u64 = if full { 5 } else { 0 }
+    let left: u64 = if full { 4 } else { 0 }
     let rows: u64 = if full { height - 1 } else { height }
     let columns = bucket(s.history, width - left)
+    // Faint rules at the top and the middle of the scale, under the trace.
+    if full {
+        for i in left..width {
+            text(mut g, x + i, y, 1, "─", GRID)
+            text(mut g, x + i, y + rows / 2, 1, "─", GRID)
+        }
+    }
     graph(mut g, x + left, y, rows, columns, 1000, PURPLE, PURPLE_FILL)
     if unmeasured(columns) { text(mut g, x + left, y + rows - 1, width - left, "warming up", MUTED) }
     if full {
         text(mut g, x, y, 4, "100%", MUTED)
-        text(mut g, x, y + rows - 1, 4, "   0", MUTED)
+        text(mut g, x + 1, y + rows - 1, 1, "0", MUTED)
         time_axis(mut g, x + left, y + rows, width - left)
     }
 }
@@ -370,11 +390,50 @@ priv fn rx_plot(mut g: terminal.Grid, s: State, full: bool, x: u64, y: u64, widt
     }
 }
 
-// Returns whether the load averages found room here; the footer carries them otherwise.
-priv fn cpu_panel(mut g: terminal.Grid, s: State, at: Layout) -> bool {
-    let box = at.cpu
-    let device = if !at.full && s.hw.gpu is .Some(gpu) { " · ${gpu.name}" } else { "" }
-    panel(mut g, box.x, box.y, box.w, box.h, "1 cpu${condition(s, s.data.cpu_stale)}$device", PURPLE, s.focus is .Cpu)
+// The count of cores and, where both fit, the load averages. Returns whether they did.
+priv fn core_header(mut g: terminal.Grid, s: State, x: u64, y: u64, width: u64, shown: u64, gap: str) -> bool {
+    let cores = delta(s.data.cpus.len(), 1)
+    let count = if shown < cores { "showing $shown of $cores" } else { "$cores logical cores" }
+    text(mut g, x, y, width, count, MUTED)
+    let load = load_reading(s.data.load).replace(" ", gap)
+    let fits = width_of(count) + 2 + width_of(load) <= width
+    if fits { right(mut g, x, y, width, load, MUTED) }
+    fits
+}
+
+// The reference frame's arrangement: history under the total on the left, cores over the GPU on
+// the right.
+priv fn cpu_wide(mut g: terminal.Grid, s: State, box: Area) -> bool {
+    let x = box.x + 2
+    let y = box.y + 1
+    let inner = box.w - 4
+    let left = inner / 2 - 4
+    text(mut g, x, y, 6, "TOTAL", MUTED)
+    bold(mut g, x + 8, y, 6, reading(s.data.cpus[0].usage), PURPLE)
+    // Sensors at the frame's column, nearer the total in a narrower panel, else below it.
+    let sensors_x = x + 23
+    let sensors_y = y
+    if width_of(cpu_line(s.hw, left - 23, "  ·  ")) > left - 23 {
+        sensors_x = x + 16
+        if width_of(cpu_line(s.hw, left - 16, "  ·  ")) > left - 16 { sensors_x = x; sensors_y = y + 1 }
+    }
+    let room = x + left - sensors_x
+    text(mut g, sensors_x, sensors_y, room, cpu_line(s.hw, room, "  ·  "), INK)
+
+    let axis = box.y + box.h - 3
+    cpu_plot(mut g, s, true, x, box.y + 3, left, axis - box.y - 2)
+
+    let rx = x + inner / 2
+    let rw = box.x + box.w - 4 - rx
+    let divider = box.y + box.h - 4
+    let shown = core_grid(mut g, s.data.cpus, rx, box.y + 3, rw, divider - box.y - 3, true)
+    let fits = core_header(mut g, s, rx, y, rw, shown, "  ")
+    for i in 0..rw + 1 { text(mut g, rx - 1 + i, divider, 1, "─", RULE) }
+    gpu_strip(mut g, s.hw.gpu, rx, divider + 1, rw, true)
+    fits
+}
+
+priv fn cpu_narrow(mut g: terminal.Grid, s: State, box: Area) -> bool {
     let x = box.x + 2
     let inner = box.w - 4
     let bottom = box.y + box.h - 2
@@ -382,28 +441,28 @@ priv fn cpu_panel(mut g: terminal.Grid, s: State, at: Layout) -> bool {
     let rx = x + left + 3
     let rw = box.x + box.w - 2 - rx
 
-    let usage = s.data.cpus[0].usage
     text(mut g, x, box.y + 1, 6, "TOTAL", MUTED)
-    bold(mut g, x + 7, box.y + 1, 6, reading(usage), PURPLE)
+    bold(mut g, x + 7, box.y + 1, 6, reading(s.data.cpus[0].usage), PURPLE)
     // Sensors share the total's row if the whole line fits beside it.
     let beside = width_of(cpu_line(s.hw, left)) <= delta(left, 16)
     let sensors_y = if beside { box.y + 1 } else { box.y + 2 }
     let sensors_x = if beside { x + 16 } else { x }
     let sensors_w = if beside { left - 16 } else { left }
     text(mut g, sensors_x, sensors_y, sensors_w, cpu_line(s.hw, sensors_w), INK)
-    cpu_plot(mut g, s, at.full, x, sensors_y + 1, left, bottom - sensors_y)
+    cpu_plot(mut g, s, false, x, sensors_y + 1, left, bottom - sensors_y)
 
-    let cores = delta(s.data.cpus.len(), 1)
-    let first = box.y + if at.full { 3 } else { 2 }
-    let shown = core_grid(mut g, s.data.cpus, rx, first, rw, if at.full { box.h - 6 } else { box.h - 4 })
-    let count = if shown < cores { "showing $shown of $cores" } else { "$cores logical cores" }
-    text(mut g, rx, box.y + 1, rw, count, MUTED)
-    let load = load_reading(s.data.load)
-    let fits = width_of(count) + 2 + width_of(load) <= rw
-    if fits { right(mut g, rx, box.y + 1, rw, load, MUTED) }
-    if at.full { for i in 0..rw { text(mut g, rx + i, bottom - 1, 1, "─", RULE) } }
-    gpu_strip(mut g, s.hw.gpu, rx, bottom, rw, at.full)
+    let shown = core_grid(mut g, s.data.cpus, rx, box.y + 2, rw, box.h - 4, false)
+    let fits = core_header(mut g, s, rx, box.y + 1, rw, shown, " ")
+    gpu_strip(mut g, s.hw.gpu, rx, bottom, rw, false)
     fits
+}
+
+// Returns whether the load averages found room here; the footer carries them otherwise.
+priv fn cpu_panel(mut g: terminal.Grid, s: State, at: Layout) -> bool {
+    let box = at.cpu
+    let device = if !at.full && s.hw.gpu is .Some(gpu) { " · ${gpu.name}" } else { "" }
+    panel(mut g, box.x, box.y, box.w, box.h, "1 cpu${condition(s, s.data.cpu_stale)}$device", PURPLE, s.focus is .Cpu)
+    if at.full { cpu_wide(mut g, s, box) } else { cpu_narrow(mut g, s, box) }
 }
 
 priv fn field(mut g: terminal.Grid, x: u64, y: u64, width: u64, label: str, value: str, color: u32) {

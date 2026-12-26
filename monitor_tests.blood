@@ -259,7 +259,7 @@ test "warming CPU reads as unknown, never zero" {
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
     draw(mut screen.grid, state)
     let out = grid_text(screen.grid)
-    assert out.contains("TOTAL  --")
+    assert out.contains("TOTAL   --")
     assert out.contains("C7 ")
     assert !out.contains("0.0%")
 }
@@ -1095,7 +1095,7 @@ test "numbers keep their last digit and unit at every reference size" {
         for line in out.lines() { assert line.ends_with("  ") }
     }
     let full = screen_text(state, 144, 44)
-    for part in ["1023.9 GiB", "1023.9G/1023.9G", "1023.9 GiB/s", "load 123.45 123.45 123.45", "16 logical cores", "C15 ", "disks · nvme0n1p2", "1023.0 KiB/s", "User", "a-long-use"] {
+    for part in ["1023.9 GiB", "1023.9G/1023.9G", "1023.9 GiB/s", "load  123.45  123.45  123.45", "16 logical cores", "C15 ", "disks · nvme0n1p2", "1023.0 KiB/s", "User", "a-long-use"] {
         assert full.contains(part)
     }
     let small = screen_text(state, 80, 24)
@@ -1246,6 +1246,7 @@ test "the ASCII fallback draws panels, selection, meters and traces in ASCII" {
         }
     }
     state.mode = .Normal
+    state.history = series([.Some(800), .Some(800), .Some(800), .Some(800)])
     let out = painted(state, "dumb", "", .None, 144, 44)
     assert out.contains("+- 1 cpu") && out.contains("#= 4 proc") && out.contains(">     42")
     assert out.contains("====") && out.contains("....") && out.contains("v download") && out.contains("* LIVE")
@@ -1334,5 +1335,28 @@ test "a short meter rounds to the nearest cell" {
     let state = fixture()
     state.data.cpus = [Cpu {}, Cpu { id: .Some(0), usage: .Some(145) }, Cpu { id: .Some(1), usage: .Some(20) }]
     let out = painted(state, "xterm", "", .None, 144, 44)
-    assert out.contains("C0  ━╌╌╌") && out.contains("C1  ╌╌╌╌")
+    assert out.contains("C0  ━╌╌╌╌╌╌ 15%") && out.contains("C1  ╌╌╌╌╌╌╌  2%")
+    assert painted(state, "xterm", "", .None, 80, 24).contains("14.5%")
+}
+
+priv fn span(g: terminal.Grid, x: u64, y: u64, width: u64) -> str {
+    let out: str = ""
+    for col in x..x + width { out.push(terminal.cell_text(g, col, y)) }
+    move out
+}
+
+test "the CPU panel follows the frame's columns and rows at the reference size" {
+    let state = crowded()
+    state.history = []
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 144, 44)
+    draw(mut screen.grid, state)
+    assert span(screen.grid, 4, 4, 5) == "TOTAL" && span(screen.grid, 12, 4, 6) == "100.0%"
+    assert span(screen.grid, 4, 6, 6) == "100%──" && span(screen.grid, 66, 10, 2) == "──" && span(screen.grid, 68, 10, 1) == " "
+    assert span(screen.grid, 5, 13, 1) == "0" && span(screen.grid, 8, 14, 4) == "-60s" && span(screen.grid, 65, 14, 3) == "now"
+    assert span(screen.grid, 72, 4, 16) == "16 logical cores"
+    assert span(screen.grid, 72, 6, 16) == "C0  ━━━━━━━ 100%"
+    assert span(screen.grid, 88, 6, 3) == "C1 " && span(screen.grid, 105, 6, 3) == "C2 " && span(screen.grid, 121, 6, 3) == "C3 "
+    assert span(screen.grid, 121, 12, 3) == "C15" && span(screen.grid, 71, 13, 2) == "──"
+    // All sixteen still fit in the smallest full layout.
+    assert screen_text(state, 120, 36).contains("C15 ")
 }
