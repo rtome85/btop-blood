@@ -1,6 +1,6 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–12 and Checkpoints A–D done and merged; Tasks 13–15 and Checkpoint E done, not yet merged; Task 16 is next (last updated 2026-12-26).
+Status: Tasks 1–15 and Checkpoints A–E done and merged; Task 16 is next (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -386,7 +386,8 @@ command lines and PID reuse were checked with fixtures only. The path is ready
 for review before Task 16 changes layout geometry.
 
 Behavior to note: `q` no longer quits from help (`?`/Esc close it), and at 80×24
-help scrolls, so the sensor source lines are below the first screen.
+help scrolls, so the sensor source lines are below the first screen. Merged into
+`main` in [PR #6](https://github.com/rtome85/btop-blood/pull/6).
 
 ## Task 16: Classic+ layout
 
