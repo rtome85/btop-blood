@@ -227,15 +227,21 @@ def monitor(rows=40, cols=120):
 
 @contextlib.contextmanager
 def sentinels():
-    """Two processes with names of their own, so filtering and selection are predictable."""
+    """Two processes with names of their own, so filtering and selection are predictable.
+
+    Yields them and a function that starts another.
+    """
     with tempfile.TemporaryDirectory() as directory:
         started = []
+
+        def start(name):
+            link = os.path.join(directory, name)
+            os.symlink(shutil.which("sleep"), link)
+            started.append(subprocess.Popen([link, SECRET]))
+            return started[-1]
+
         try:
-            for name in ("btpsmk-a", "btpsmk-b"):
-                link = os.path.join(directory, name)
-                os.symlink(shutil.which("sleep"), link)
-                started.append(subprocess.Popen([link, SECRET]))
-            yield started
+            yield start("btpsmk-a"), start("btpsmk-b"), start
         finally:
             for process in started:
                 process.kill()
@@ -249,7 +255,7 @@ def interfaces():
 def journey():
     """Filter, select, inspect, close, choose an interface, pause, resume, resize and quit."""
     selected = r"› +{}  +btpsmk-{} "
-    with sentinels() as (first, second), monitor() as run:
+    with sentinels() as (first, second, start), monitor() as run:
         run.key(b"n")
         run.see("sort: name")
 
@@ -307,8 +313,19 @@ def journey():
 
         run.key(b" ")
         run.see("● PAUSED")
+        third = start("btpsmk-c")
+        waited = time.monotonic() + 2.5  # two sampling ticks
+        while time.monotonic() < waited:
+            run.read(0.05)
+        assert "btpsmk-c" not in run.screen.text(), "the list changed while paused"
+        run.see("2 of 2")
         run.key(b" ")
         run.see("● LIVE")
+        run.see("btpsmk-c")
+        run.line(selected.format(second.pid, "b"))
+        third.kill()
+        third.wait()
+        run.gone("btpsmk-c")
 
         run.resize(23, 79)
         run.see("Resize to at least")
