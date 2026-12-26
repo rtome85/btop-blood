@@ -10,10 +10,13 @@ priv const GREEN: u32 = 0xa6da95
 priv const RED: u32 = 0xed8796
 priv const TEAL: u32 = 0x8bd5ca
 priv const GOLD: u32 = 0xeed49f
-priv const SELECTED: u32 = 0x364a52
-priv const HEADING: u32 = 0x2e3140
-priv const PURPLE_FILL: u32 = 0x4a4265
-priv const RED_FILL: u32 = 0x5e3f4e
+// The frame's translucent fills, blended over the ground.
+priv const SELECTED: u32 = 0x333f46
+priv const HEADING: u32 = 0x2b2d39
+priv const PURPLE_FILL: u32 = 0x3b374f
+priv const RED_FILL: u32 = 0x403441
+priv const GRID: u32 = 0x2f313d
+priv const DIVIDER: u32 = 0x393a46
 
 pub fn percent(tenths: u64) -> str { "${tenths / 10}.${tenths % 10}%" }
 
@@ -113,7 +116,7 @@ priv fn right(mut g: terminal.Grid, x: u64, y: u64, width: u64, s: str, color: u
 priv fn panel(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, title: str, color: u32, focused: bool = false) {
     let border: terminal.Border = if focused { .Double } else { .Rounded }
     terminal.draw_box(mut g, terminal.rect(x, y, w, h), border, pen(color))
-    text(mut g, x + 2, y, delta(w, 4), " $title ", color)
+    bold(mut g, x + 2, y, delta(w, 4), " $title ", color)
 }
 
 priv fn meter(mut g: terminal.Grid, x: u64, y: u64, width: u64, usage: u64, color: u32) {
@@ -452,8 +455,10 @@ priv fn memory_full(mut g: terminal.Grid, s: State, box: Area) {
     let right_w = box.x + box.w - 2 - right_x
     for row in 0..box.h - 2 { text(mut g, x + half + 1, y + row, 1, "│", RULE) }
 
-    field(mut g, x, y, half, "Total", human(mem.total), INK)
-    field(mut g, x, y + 1, half, "Used", amount(mem.used), GREEN)
+    text(mut g, x, y, 7, "Total", MUTED)
+    bold(mut g, x + 8, y, delta(half, 8), human(mem.total), INK)
+    text(mut g, x, y + 1, 7, "Used", MUTED)
+    bold(mut g, x + 8, y + 1, delta(half, 8), amount(mem.used), GREEN)
     meter(mut g, x, y + 2, half, ratio(mem.used ?? 0, mem.total), GREEN)
     field(mut g, x, y + 3, half, "Avail", amount(mem.available), INK)
     field(mut g, x, y + 4, half, "Cache", amount(mem.cache), MUTED)
@@ -533,7 +538,7 @@ priv fn network_panel(mut g: terminal.Grid, s: State, at: Layout) {
         text(mut g, vx, y, NET_VALUES, "↓ download", MUTED)
         bold(mut g, vx, y + 1, NET_VALUES, speed(s.data.rx_rate), RED)
         text(mut g, vx, y + 2, NET_VALUES, "${human(nic.rx)} total", MUTED)
-        bold(mut g, vx, y + 4, NET_VALUES, up, TEAL)
+        text(mut g, vx, y + 4, NET_VALUES, up, TEAL)
         text(mut g, vx, y + 5, NET_VALUES, "${human(nic.tx)} total", MUTED)
     } else if at.full {
         bold(mut g, vx, y, NET_VALUES, down, RED)
@@ -844,8 +849,8 @@ priv fn footer(s: State, width: u64) -> str {
 
 // The ANSI colour for each role. Left to quantize, the dark ground comes out blue.
 priv fn basic_color(color: terminal.Color) -> terminal.Color {
-    let roles: [(u32, u8); 14] = [
-        (BG, 0), (HEADING, 0), (INK, 15), (MUTED, 7), (RULE, 8), (TRACK, 8), (SELECTED, 4),
+    let roles: [(u32, u8); 16] = [
+        (BG, 0), (HEADING, 0), (INK, 15), (MUTED, 7), (RULE, 8), (TRACK, 8), (SELECTED, 4), (GRID, 8), (DIVIDER, 8),
         (PURPLE, 13), (PURPLE_FILL, 5), (GREEN, 10), (RED, 9), (RED_FILL, 1), (TEAL, 14), (GOLD, 11)
     ]
     let packed = terminal.pack_color(color)
