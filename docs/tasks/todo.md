@@ -1,6 +1,6 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–3 merged; Tasks 4–6 and Checkpoint B done on `feat/classic-plus-checkpoint-b`, awaiting review; Task 7 is next (last updated 2026-12-26).
+Status: Tasks 1–6 and Checkpoints A–B done and merged; Task 7 is next (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -153,8 +153,15 @@ by value comparison because Blood has no `offset_of`). In a 120×40 tmux session
 Auto showed the default-route interface, a manual pin, Esc cancel and return to
 Auto worked, the picker fit 80×24, Ctrl-C exited from it and the host's default
 route was unchanged. Interface removal and IPv6-only routing were checked with
-fixtures only. The RX history is collected but not plotted until Task 17. Branch
-`feat/classic-plus-checkpoint-b`; human review pending.
+fixtures only. The RX history is collected but not plotted until Task 17. Merged
+into `main` in [PR #2](https://github.com/rtome85/btop-blood/pull/2).
+
+Open from the PR review (both minor, not yet fixed):
+- Below 80×24 the resize prompt says `q` quits, but an open picker consumes `q`;
+  only Ctrl-C exits then.
+- Interface names that are not valid UTF-8 are decoded lossily, so two of them
+  could collide and take each other's sysfs attributes. Reject such rows or keep
+  the raw bytes.
 
 ## Task 7: Root capacity
 
