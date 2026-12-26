@@ -1006,5 +1006,5 @@ test "focus, footer and help show the real commands at full and minimum sizes" {
     bound_scroll(mut state, 120, 40)
     draw(mut screen.grid, state)
     let full = grid_text(screen.grid)
-    assert state.scroll == 0 && full.contains("q / Ctrl-C") && full.contains("No process control.") && !full.contains("lines 1-")
+    assert state.scroll == 0 && full.contains("q / Ctrl-C    Quit; q only when nothing is open") && full.contains("No process control.") && !full.contains("lines 1-")
 }
