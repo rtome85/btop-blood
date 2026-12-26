@@ -524,7 +524,25 @@ glyph and text-width capabilities and disruptive resizes.
 **Files likely touched:** `draw.blood`, tests, `README.md`.
 **Spec:** UI-01, UI-02.
 
-## Checkpoint F: Full Classic+ screen — after Tasks 16–18E
+## Task 18F: Pen stroke thickness
+
+Meters and traces still read unlike the frame in a real terminal: hairline meters
+and solid block graph edges.
+
+**Acceptance criteria:**
+- [x] Meter bars are solid and centred in their row where the terminal draws sextants; elsewhere a lower half block.
+- [x] CPU and RX traces are a thin, joined, stepped line over a faint fill; gaps stay empty and a zero stays on the baseline.
+- [x] ASCII, no colour and 16 colours keep the line and the meter level readable.
+
+**Verification:**
+- [x] `make test`, `make check` and `git diff --check` pass.
+- [x] Recapture the screenshots and record the limits in `docs/classic-plus/validation.md`.
+
+**Dependencies:** 18E.
+**Files likely touched:** `draw.blood`, tests.
+**Spec:** UI-01, UI-03.
+
+## Checkpoint F: Full Classic+ screen — after Tasks 16–18F
 
 - [x] Full test/check/build gate passes; reference/full/compact/below-minimum screenshots and geometry assertions agree.
 - [x] The complete process/network interaction path works after resize and in fallback fixtures, with no false readouts or lost selection.

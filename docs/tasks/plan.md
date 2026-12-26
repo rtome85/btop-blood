@@ -169,7 +169,7 @@ Detailed acceptance and verification checklists live only in `todo.md`.
 | Sensors/processes | [10](todo.md#task-10-cpu-sensors), [11](todo.md#task-11-enriched-process-rows), [12](todo.md#task-12-stable-selection) | Scoped sensors and stable, useful process rows |
 | Browser controls | [13](todo.md#task-13-filter-editor), [14](todo.md#task-14-inspection-popup), [15](todo.md#task-15-focushelp-routing) | Find/select/inspect workflow and isolated input modes |
 | Presentation | [16](todo.md#task-16-classic-layout), [17](todo.md#task-17-history-presentation), [18](todo.md#task-18-terminal-fallbacks) | Full/compact Classic+ and capability-safe rendering |
-| Pen fidelity | [18A](todo.md#task-18a-pen-colours-and-weights), [18B](todo.md#task-18b-pen-frame-rows-header-footer), [18C](todo.md#task-18c-pen-cpu-panel), [18D](todo.md#task-18d-pen-memory-and-network-panels), [18E](todo.md#task-18e-pen-process-panel) | Full profile matches the `.pen` frame in cells |
+| Pen fidelity | [18A](todo.md#task-18a-pen-colours-and-weights), [18B](todo.md#task-18b-pen-frame-rows-header-footer), [18C](todo.md#task-18c-pen-cpu-panel), [18D](todo.md#task-18d-pen-memory-and-network-panels), [18E](todo.md#task-18e-pen-process-panel), [18F](todo.md#task-18f-pen-stroke-thickness) | Full profile matches the `.pen` frame in cells |
 | Final verification | [19](todo.md#task-19-runtime-regression-path), [20](todo.md#task-20-target-validationperformance), [21](todo.md#task-21-documentationacceptance-audit) | Runtime evidence, performance results, current docs and complete traceability |
 
 ## Verification commands and standing Definition of Done

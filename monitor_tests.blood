@@ -1151,16 +1151,22 @@ test "the RX ceiling is a power of two holding every visible rate, from 1 KiB/s"
 
 priv fn plot_rows(columns: Vec<Option<u64>>, ceiling: u64) -> str {
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, columns.len().to_u16(), 3)
-    graph(mut screen.grid, 0, 0, 3, columns, ceiling, 0xffffff, 0x444444)
+    graph(mut screen.grid, 0, 0, 3, columns, ceiling, 0xffffff, 0x444444, 0x222222)
     grid_text(screen.grid)
 }
 
-test "a trace keeps zeros, peaks and gaps apart and fills under its edge" {
+test "a trace keeps zeros, peaks and gaps apart and fills under its line" {
     let out = plot_rows([.None, .Some(0), .Some(1), .Some(500), .None, .Some(1000), .Some(5000)], 1000)
-    assert out == "     ██\n   ▄ ██\n ▁▁█ ██\n"
+    assert out == "     ──\n   ▁   \n ▁─▏   \n"
+    // A higher column draws its sides down to a lower neighbour, so the line stays joined.
+    assert plot_rows([.Some(1), .Some(1000), .Some(1)], 1000) == " ▁ \n │ \n─│─\n"
+    assert plot_rows([.Some(1000), .Some(0)], 1000) == "▁ \n▕ \n▕▁\n"
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 1, 3)
-    graph(mut screen.grid, 0, 0, 3, [.Some(1000)], 1000, 0xffffff, 0x444444)
-    assert terminal.cell_style(screen.grid, 0, 0).fg != terminal.cell_style(screen.grid, 0, 2).fg
+    graph(mut screen.grid, 0, 0, 3, [.Some(1000)], 1000, 0xffffff, 0x444444, 0x222222)
+    // The fill is a ground, quieter than the line, and half as strong in the line's own cell.
+    assert terminal.cell_text(screen.grid, 0, 2) == " "
+    assert terminal.cell_style(screen.grid, 0, 2).bg != terminal.cell_style(screen.grid, 0, 0).bg
+    assert terminal.cell_style(screen.grid, 0, 0).fg != terminal.cell_style(screen.grid, 0, 2).bg
 }
 
 test "irregular samples keep their spike and leave the failed interval empty" {
@@ -1287,8 +1293,8 @@ test "the ASCII fallback draws panels, selection, meters and traces in ASCII" {
     let out = painted(state, "dumb", "", .None, 144, 44)
     assert out.contains("+- 1 cpu") && out.contains("#= 4 proc") && out.contains(">       42")
     assert out.contains("====") && out.contains("....") && out.contains("v download") && out.contains("* LIVE")
-    // The traces come from the engine's ASCII levels.
-    assert out.contains("###")
+    // A flat stretch of a trace, at the foot of its row.
+    assert out.contains("___")
 }
 
 test "an open mode survives shrinking below the minimum and coming back" {
