@@ -13,9 +13,6 @@ pub struct Process {
     pub started: u64, pub rss: u64, pub cpu: Option<u64> = .None
 }
 
-@derive(Copy)
-pub struct Net { pub rx: u64 = 0, pub tx: u64 = 0 }
-
 // Bytes. A field the kernel did not report, or reported unusably, is absent rather than zero.
 // A zero swap total means swap is disabled. These categories overlap.
 pub struct Memory {
@@ -32,7 +29,8 @@ pub struct Load { pub one: u64 = 0, pub five: u64 = 0, pub fifteen: u64 = 0 }
 pub struct Snapshot {
     pub cpus: Vec<Cpu> = [], pub procs: Vec<Process> = [],
     pub mem: Memory = Memory {},
-    pub net: Net = Net {}, pub net_ok: bool = false,
+    // Non-loopback interfaces in name order, and the one Auto would choose.
+    pub nics: Vec<Nic> = [], pub auto: Option<NicId> = .None, pub net_ok: bool = false,
     pub rx_rate: Option<u64> = .None, pub tx_rate: Option<u64> = .None,
     pub at: u64 = 0, pub uptime: Option<u64> = .None, pub load: Option<Load> = .None,
     // A stale group keeps its last good values because its latest read failed.
@@ -51,6 +49,10 @@ pub fn ratio(part: u64, total: u64) -> u64 {
 
 // Pseudo-files report no useful size, so read until EOF and reject anything over `limit`.
 pub fn read_bounded(path: str, limit: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    read_bytes(path, limit)?.to_str()?
+}
+
+fn read_bytes(path: str, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let fd = std.sys.Fs.open(path, .Read)?
     let bytes = std.bytes.Bytes.new()
     let read: Option<()> = try {
@@ -60,7 +62,7 @@ pub fn read_bounded(path: str, limit: u64) -> str needs { std.sys.Fs } fails { s
     }
     std.sys.Fs.close_quiet(move fd)
     if read.is_none() || bytes.len() > limit { fail std.Malformed { at: bytes.len() } }
-    bytes.to_str()?
+    move bytes
 }
 
 // /proc/stat carries one long interrupt line, so it needs far more than the CPU rows.
@@ -186,17 +188,6 @@ pub fn parse_load(text: str) -> Option<Load> {
     .Some(Load { one, five, fifteen })
 }
 
-pub fn parse_net(text: str) -> Net {
-    let net = Net {}
-    for line in text.lines() {
-        let pair = line.split(":")
-        if pair.len() != 2 || pair[0].trim() == "lo" { continue }
-        let f = std.text.split_whitespace(pair[1])
-        if f.len() >= 9 { net.rx += number(f[0]); net.tx += number(f[8]) }
-    }
-    net
-}
-
 pub fn parse_process(text: str, page_size: u64) -> Option<Process> {
     let open = text.find("(") ?? return .None
     let close = std.text.rfind(text, ")") ?? return .None
@@ -234,7 +225,7 @@ priv fn read_processes() -> Vec<Process> needs { std.sys.Fs, Pages } fails { std
     move procs
 }
 
-priv fn rate(now: u64, before: u64, elapsed: u64) -> Option<u64> {
+pub fn rate(now: u64, before: u64, elapsed: u64) -> Option<u64> {
     if elapsed == 0 || now < before { return .None }
     .Some(((now - before).to_f64() * 1000000000.0 / elapsed.to_f64()).to_u64())
 }
@@ -270,12 +261,10 @@ pub fn sample(previous: Snapshot, rebase: bool) -> Snapshot needs { std.sys.Fs, 
             if hundredths(fields[0]) is .Some(value) { next.uptime = .Some(value / 100) }
         }
     }
-    let network: Option<str> = try std.sys.Fs.read_text("/proc/net/dev")
-    if network is .Some(text) { next.net = parse_net(text); next.net_ok = true }
-    if !rebase && previous.net_ok && next.net_ok {
-        let elapsed = delta(next.at, previous.at)
-        next.rx_rate = rate(next.net.rx, previous.net.rx, elapsed)
-        next.tx_rate = rate(next.net.tx, previous.net.tx, elapsed)
+    if read_nics() is .Some(list) {
+        next.nics = move list
+        next.auto = auto_nic(next.nics, routes("/proc/net/route", parse_routes4), routes("/proc/net/ipv6_route", parse_routes6))
+        next.net_ok = true
     }
 
     // Stale ticks are older than one interval, so recovery warms up rather than averaging

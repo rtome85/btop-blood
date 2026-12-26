@@ -1,0 +1,38 @@
+namespace btop
+
+// The libc boundary. Layouts and constants were checked against the target headers
+// (x86-64 glibc); see docs/classic-plus/validation.md before changing them.
+
+// Mirrors `struct statvfs` from <sys/statvfs.h>: 112 bytes, 8-byte aligned.
+@repr(C)
+pub struct StatVfs {
+    pub bsize: u64 = 0, pub frsize: u64 = 0, pub blocks: u64 = 0, pub bfree: u64 = 0,
+    pub bavail: u64 = 0, pub files: u64 = 0, pub ffree: u64 = 0, pub favail: u64 = 0,
+    pub fsid: u64 = 0, pub flag: u64 = 0, pub namemax: u64 = 0, pub kind: u32 = 0,
+    pub spare: [i32; 5] = [0; 5]
+}
+
+pub extern service Libc {
+    fn statvfs(path: std.ffi.CStr, mut buf: StatVfs) -> i32 = "statvfs"
+    fn sysconf(name: i32) -> i64 = "sysconf"
+}
+
+// glibc's `_SC_CLK_TCK` enumerator.
+priv const SC_CLK_TCK: i32 = 2
+
+// Absent when the call fails.
+priv fn file_system(path: std.ffi.CStr) -> Option<StatVfs> needs { Libc } {
+    let buf = StatVfs {}
+    if Libc.statvfs(path, mut buf) != 0 { return .None }
+    .Some(move buf)
+}
+
+// The unit of the times in /proc/<pid>/stat. Never assumed to be 100.
+priv fn clock_ticks() -> Option<u64> needs { Libc } {
+    positive_ticks(Libc.sysconf(SC_CLK_TCK))
+}
+
+// `sysconf` reports failure as -1.
+priv fn positive_ticks(raw: i64) -> Option<u64> {
+    if raw <= 0 { .None } else { .Some(raw.to_u64()) }
+}

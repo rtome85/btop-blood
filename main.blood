@@ -1,19 +1,87 @@
 namespace btop
 
+// The one input mode that owns the keyboard.
+@derive(Copy)
+pub enum Mode { Normal, Help, Picker }
+
 pub struct State {
     pub data: Snapshot = Snapshot {}, pub history: Vec<Point> = [],
+    // The interface on screen and its download rate over time.
+    pub shown: Option<NicId> = .None, pub rx_history: Vec<Point> = [],
     pub host: str = "localhost", pub model: str = "CPU", pub sort: u64 = 0,
-    pub offset: u64 = 0, pub paused: bool = false, pub help: bool = false,
+    pub offset: u64 = 0, pub paused: bool = false, pub mode: Mode = .Normal,
+    // A manually chosen interface; absent means Auto.
+    pub pinned: Option<NicId> = .None,
+    // The picker's highlight: `draft` is the interface on `row`, absent on the Auto row.
+    pub draft: Option<NicId> = .None, pub row: u64 = 0,
     pub rebase: bool = false, pub clock: str = ""
 }
 
 pub fn refresh(mut state: State) needs { std.sys.Fs, Pages } fails { std.Malformed } {
     let next = sample(state.data, state.rebase)?
+    let traffic = follow(state.data, next, state.shown, wanted(state.pinned, next.auto), state.rebase)
     state.data = move next
+    state.data.rx_rate = traffic.rx_rate
+    state.data.tx_rate = traffic.tx_rate
+    state.shown = traffic.shown.clone()
+    if traffic.reset { state.rx_history.clear() }
+    record(mut state.rx_history, state.data.at, traffic.rx_rate)
     state.rebase = false
     sort_processes(mut state.data, state.sort)
     let usage: Option<u64> = if state.data.cpu_stale { .None } else { state.data.cpus[0].usage }
     record(mut state.history, state.data.at, usage)
+    if state.mode is .Picker { keep_highlight(mut state) }
+}
+
+priv fn wanted(pinned: Option<NicId>, auto: Option<NicId>) -> Option<NicId> {
+    if pinned is .Some(id) { .Some(id.clone()) } else { auto.clone() }
+}
+
+// Rows are Auto followed by the interfaces.
+priv fn highlight(mut state: State, row: u64) {
+    state.row = std.num.min(row, state.data.nics.len())
+    state.draft = if state.row == 0 { .None } else { .Some(state.data.nics[state.row - 1].id.clone()) }
+}
+
+// Follows the highlighted interface as the list changes; if it is gone, stays on its row.
+priv fn keep_highlight(mut state: State) {
+    let row = state.row
+    if state.draft is .Some(id) {
+        if find_nic(state.data.nics, id) is .Some(index) { row = index + 1 }
+    } else {
+        row = 0
+    }
+    highlight(mut state, row)
+}
+
+priv fn open_picker(mut state: State) {
+    state.mode = .Picker
+    state.row = 0
+    state.draft = state.pinned.clone()
+    if state.pinned is .Some(id) {
+        if find_nic(state.data.nics, id) is .Some(index) { state.row = index + 1 }
+    }
+    highlight(mut state, state.row)
+}
+
+// Takes effect at once. The history and rates restart only if another interface is now shown.
+priv fn apply_choice(mut state: State) {
+    state.pinned = state.draft.clone()
+    state.mode = .Normal
+    if !state.data.net_ok { return }
+    let choice = wanted(state.pinned, state.data.auto)
+    if same_choice(state.shown, choice) { return }
+    state.shown = choice.clone()
+    state.data.rx_rate = .None
+    state.data.tx_rate = .None
+    state.rx_history.clear()
+}
+
+priv fn picker_key(mut state: State, ev: terminal.Event, code: u32) {
+    if code == terminal.KEY_ESCAPE { state.mode = .Normal }
+    if code == terminal.KEY_ENTER { apply_choice(mut state) }
+    if code == terminal.KEY_DOWN || ev.types('j') { highlight(mut state, state.row + 1) }
+    if code == terminal.KEY_UP || ev.types('k') { highlight(mut state, delta(state.row, 1)) }
 }
 
 priv fn wall_clock() -> str needs { std.sys.Clock } {
@@ -26,13 +94,17 @@ pub fn handle(mut state: State, ev: terminal.Event, visible_rows: u64) -> bool {
     state.offset = std.num.min(state.offset, delta(state.data.procs.len(), visible_rows))
     if ev is .Key { code, mods, kind, .. } {
         if kind == terminal.KEY_RELEASE { return false }
-        if ev.types('q') || (code == 'c' && (mods & terminal.MOD_CTRL) != 0) { return true }
+        if code == 'c' && (mods & terminal.MOD_CTRL) != 0 { return true }
+        // A modal mode consumes every other key.
+        if state.mode is .Picker { picker_key(mut state, ev, code); return false }
+        if ev.types('q') { return true }
+        if ev.types('i') && state.mode is .Normal { open_picker(mut state); return false }
         if ev.types(' ') {
             state.paused = !state.paused
             if !state.paused { state.rebase = true }
         }
-        if ev.types('?') { state.help = !state.help }
-        if code == terminal.KEY_ESCAPE { state.help = false }
+        if ev.types('?') { state.mode = if state.mode is .Help { .Normal } else { .Help } }
+        if code == terminal.KEY_ESCAPE { state.mode = .Normal }
         if ev.types('c') { state.sort = 0; state.offset = 0 }
         if ev.types('m') { state.sort = 1; state.offset = 0 }
         if ev.types('n') { state.sort = 2; state.offset = 0 }
@@ -51,7 +123,7 @@ pub fn main() -> u8 {
             return 1
         }
         if args.len() == 1 && args[0] == "--help" {
-            std.sys.Stdio.eprintln("btop-blood [--once | --help]\nq quit · space pause · c/m/n sort · j/k or arrows scroll · ? help")
+            std.sys.Stdio.eprintln("btop-blood [--once | --help]\nq quit · space pause · c/m/n sort · j/k or arrows scroll · i interface · ? help")
             return 0
         }
         let state = State {}

@@ -13,7 +13,7 @@ import time
 BINARY = pathlib.Path(__file__).resolve().parents[1] / "btop-blood"
 
 
-def exercise(exit_key):
+def exercise(exit_key, picking=False):
     master, slave = pty.openpty()
     original = termios.tcgetattr(slave)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
@@ -43,6 +43,14 @@ def exercise(exit_key):
             os.write(master, b"?")
             until(b"keys & metrics")
             os.write(master, b"\x1b")
+            time.sleep(0.3)  # let the decoder expire the lone Escape
+            os.write(master, b"i")
+            until(b"Enter apply")
+            until(b"Auto (active")
+            os.write(master, b"q")  # consumed by the picker, must not quit
+            os.write(master, b"\x1b")
+            time.sleep(0.3)
+            assert process.poll() is None, "q quit from inside the picker"
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 18, 60, 0, 0))
             os.kill(process.pid, signal.SIGWINCH)
             until(b"Resize")
@@ -51,6 +59,9 @@ def exercise(exit_key):
             os.kill(process.pid, signal.SIGWINCH)
             until(b"processes")
             os.write(master, b" mnjkc ")
+        if picking:
+            os.write(master, b"i")
+            until(b"Enter apply")
         if exit_key == b"SIGTERM":
             os.kill(process.pid, signal.SIGTERM)
         else:
@@ -72,9 +83,10 @@ def exercise(exit_key):
 if __name__ == "__main__":
     for key in (b"q", b"\x03", b"SIGTERM"):
         exercise(key)
+    exercise(b"\x03", picking=True)
     snapshot = subprocess.run([str(BINARY), "--once"], capture_output=True, timeout=8, check=True)
     assert b"processes" in snapshot.stdout and b"memory" in snapshot.stdout
     assert b"\x1b" not in snapshot.stdout, "plain snapshot contains escape sequences"
     no_tty = subprocess.run([str(BINARY)], capture_output=True, timeout=8)
     assert no_tty.returncode == 1 and b"interactive terminal required" in no_tty.stderr
-    print("PTY smoke passed: resize, pause, help, sorting, q, Ctrl-C, SIGTERM, terminal restoration")
+    print("PTY smoke passed: resize, pause, help, picker, sorting, q, Ctrl-C, SIGTERM, terminal restoration")

@@ -7,6 +7,7 @@ priv const CYAN: u32 = 0x59d8e6
 priv const GREEN: u32 = 0xa2e57b
 priv const PURPLE: u32 = 0xb7a1f1
 priv const GOLD: u32 = 0xf3cb78
+priv const SELECTED: u32 = 0x24405a
 
 pub fn percent(tenths: u64) -> str { "${tenths / 10}.${tenths % 10}%" }
 
@@ -126,13 +127,23 @@ priv fn memory_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: 
 }
 
 priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
-    panel(mut g, x, y, w, h, "network", GREEN)
+    let title: str = "network"
+    if s.shown is .Some(id) { title = "network · ${terminal.sanitize_visible(id.name)}" }
+    panel(mut g, x, y, w, h, title, GREEN)
     if !s.data.net_ok { text(mut g, x + 2, y + 2, w - 4, "network data unavailable", MUTED); return }
+    let .Some(id) = s.shown else { text(mut g, x + 2, y + 2, w - 4, "No active interface", MUTED); return }
+    let .Some(index) = find_nic(s.data.nics, id) else {
+        text(mut g, x + 2, y + 2, w - 4, "${terminal.sanitize_visible(id.name)} unavailable", GOLD)
+        return
+    }
+    let nic = s.data.nics[index]
     text(mut g, x + 2, y + 1, w - 4, "↓  ${speed(s.data.rx_rate)}", GREEN)
     text(mut g, x + 2, y + 2, w - 4, "↑  ${speed(s.data.tx_rate)}", CYAN)
-    text(mut g, x + 2, y + 3, w - 4, "RX total  ${human(s.data.net.rx)}", MUTED)
-    if h > 5 { text(mut g, x + 2, y + 4, w - 4, "TX total  ${human(s.data.net.tx)}", MUTED) }
-    if h > 7 { text(mut g, x + 2, y + 6, w - 4, "all interfaces · excludes lo", MUTED) }
+    text(mut g, x + 2, y + 3, w - 4, "RX total  ${human(nic.rx)}", MUTED)
+    if h > 5 { text(mut g, x + 2, y + 4, w - 4, "TX total  ${human(nic.tx)}", MUTED) }
+    let link = link_state(nic.up)
+    let choice = if s.pinned.is_some() { "manual" } else { "auto" }
+    if h > 7 { text(mut g, x + 2, y + 6, w - 4, "$choice · link $link", MUTED) }
 }
 
 priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
@@ -149,6 +160,49 @@ priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h:
         text(mut g, x + 2, row, 8, pad("${p.pid}", 7), MUTED)
         text(mut g, x + 11, row, command_width, p.name, if i == 0 { GREEN } else { INK })
         text(mut g, x + w - 23, row, 21, " ${p.state} ${pad(reading(p.cpu), 7)} ${pad(human(p.rss), 9)}", INK)
+    }
+}
+
+priv fn link_state(up: Option<bool>) -> str {
+    let .Some(value) = up else { return "unknown" }
+    if value { "up" } else { "down" }
+}
+
+priv fn picker_row(mut g: terminal.Grid, x: u64, y: u64, width: u64, label: str, note: str, highlighted: bool, chosen: bool) {
+    let marker = if highlighted { "›" } else { " " }
+    let tick = if chosen { "●" } else { " " }
+    let style = if highlighted {
+        terminal.style_fg_bg(terminal.hex_color(INK), terminal.hex_color(SELECTED))
+    } else {
+        pen(INK)
+    }
+    terminal.clear_rect(mut g, terminal.rect(x, y, width, 1), style)
+    let _ = terminal.put_str_clipped(mut g, x, y, delta(width, 8), "$marker $tick $label", style)
+    let _ = terminal.put_str_clipped(mut g, x + delta(width, 7), y, 7, note, style)
+}
+
+// Auto first, then every interface; a long list scrolls to keep the highlight visible.
+priv fn picker(mut g: terminal.Grid, s: State) {
+    let total = s.data.nics.len() + 1
+    let visible = std.num.min(total, delta(g.rows, 8))
+    let start = delta(s.row + 1, visible)
+    let w = std.num.min(56, g.cols - 4)
+    let h = visible + 2
+    let x = (g.cols - w) / 2
+    let y = (g.rows - h) / 2
+    terminal.clear_rect(mut g, terminal.rect(x, y, w, h), pen(INK))
+    panel(mut g, x, y, w, h, "interface · ● current", GREEN)
+    for i in 0..visible {
+        let row = start + i
+        if row == 0 {
+            let name: str = "none"
+            if s.data.auto is .Some(id) { name = terminal.sanitize_visible(id.name) }
+            picker_row(mut g, x + 2, y + 1 + i, w - 4, "Auto (active: $name)", "", s.row == 0, s.pinned.is_none())
+        } else {
+            let nic = s.data.nics[row - 1]
+            let chosen = if s.pinned is .Some(id) { same_nic(id, nic.id) } else { false }
+            picker_row(mut g, x + 2, y + 1 + i, w - 4, terminal.sanitize_visible(nic.id.name), link_state(nic.up), s.row == row, chosen)
+        }
     }
 }
 
@@ -181,14 +235,20 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     memory_panel(mut g, s, 1, y, left, mem_h)
     network_panel(mut g, s, 1, y + mem_h, left, h - mem_h)
     process_panel(mut g, s, left + 2, y, g.cols - left - 3, h)
-    text(mut g, 3, g.rows - 2, g.cols - 6, "q quit  space pause  c cpu  m memory  n name  ↑↓ scroll  ? help", MUTED)
+    let hints = if s.mode is .Picker {
+        "↑↓ choose  Enter apply  Esc cancel  Ctrl-C quit"
+    } else {
+        "q quit  space pause  c/m/n sort  ↑↓ scroll  i interface  ? help"
+    }
+    text(mut g, 3, g.rows - 2, g.cols - 6, hints, MUTED)
     text(mut g, 3, g.rows - 1, g.cols - 6, load_reading(s.data.load), MUTED)
-    if s.help {
+    if s.mode is .Picker { picker(mut g, s) }
+    if s.mode is .Help {
         let x = (g.cols - 62) / 2
-        let y0 = (g.rows - 12) / 2
-        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 12), pen(INK))
-        panel(mut g, x, y0, 62, 12, "keys & metrics", CYAN)
-        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Scroll the process list", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network sums non-loopback interfaces (may double-count).", "Read-only Linux /proc monitor. No process control."]
-        for i in 0..lines.len() { text(mut g, x + 2, y0 + 1 + i, 58, lines[i], if i < 5 { INK } else { MUTED }) }
+        let y0 = (g.rows - 13) / 2
+        terminal.clear_rect(mut g, terminal.rect(x, y0, 62, 13), pen(INK))
+        panel(mut g, x, y0, 62, 13, "keys & metrics", CYAN)
+        let lines = ["q / Ctrl-C    Quit and restore terminal", "space         Pause / resume sampling", "c / m / n     Sort by CPU / memory / name", "↑↓ / j k      Scroll the process list", "i             Choose the network interface", "? / Esc       Toggle / close this help", "", "CPU is sampled from deltas; process CPU uses one core.", "Network shows one interface, chosen from default routes.", "Read-only Linux /proc monitor. No process control."]
+        for i in 0..lines.len() { text(mut g, x + 2, y0 + 1 + i, 58, lines[i], if i < 6 { INK } else { MUTED }) }
     }
 }

@@ -1,12 +1,12 @@
 # btop / blood
 
 A btop-inspired, read-only Linux system monitor written in Blood. Live CPU
-history and per-core meters, memory and swap, aggregate network traffic, and a
+history and per-core meters, memory and swap, one network interface, and a
 scrollable process table, with a dark palette and rounded panels.
 
 The next version, `Classic+`, is being built in steps
-([progress](docs/tasks/todo.md)). Core measurements are done; the layout is
-still the initial one, and the additional controls and sensors shown in the
+([progress](docs/tasks/todo.md)). Core measurements and interface selection are
+done; the layout is still the initial one, and the additional controls and sensors shown in the
 Pen designs below are not implemented yet.
 
 ## Run
@@ -44,8 +44,9 @@ restores terminal settings on quit and termination signals.
 | Space | Pause or resume sampling |
 | `c` / `m` / `n` | Sort processes by CPU / resident memory / name |
 | ↑ / ↓, `k` / `j` | Scroll processes |
+| `i` | Choose the network interface: ↑ / ↓, Enter apply, Esc cancel |
 | `?` | Toggle help |
-| Esc | Close help |
+| Esc | Close help or the interface picker |
 
 ## Metrics
 
@@ -62,9 +63,12 @@ restores terminal settings on quit and termination signals.
   page size. Exited, inaccessible, or malformed process entries are skipped.
 - Memory used is total minus `MemAvailable`; cache is `Cached + SReclaimable -
   Shmem` and overlaps the other figures. Values use binary units.
-- Network rates use actual elapsed monotonic time and sum all interfaces except
-  loopback. Bridges, tunnels, and virtual interfaces can count the same traffic
-  more than once. Missing network data is shown as unavailable.
+- Network shows one non-loopback interface, never a sum. Auto picks the up
+  interface on the lowest-metric IPv4 default route, then IPv6, then the first up
+  interface by name. It is a heuristic, not policy routing, and does not see
+  through VPNs. Rates use actual elapsed monotonic time; totals are the
+  interface's own counters. Switching interfaces or a counter reset starts again.
+  A manual choice lasts for the session and shows `unavailable` if it goes away.
 - Metrics reflect the available Linux `/proc` namespace. Containers may expose
   host-wide CPU/memory alongside a restricted process list. No data is sent
   anywhere, and the monitor never signals or modifies processes.
