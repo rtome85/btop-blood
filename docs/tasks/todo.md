@@ -156,7 +156,8 @@ route was unchanged. Interface removal and IPv6-only routing were checked with
 fixtures only. The RX history is collected but not plotted until Task 17. Merged
 into `main` in [PR #2](https://github.com/rtome85/btop-blood/pull/2).
 
-Both minor PR review findings were fixed afterwards: the resize prompt names
+Both minor PR review findings were fixed in
+[PR #3](https://github.com/rtome85/btop-blood/pull/3): the resize prompt names
 Ctrl-C while the picker is open, and interface or route rows that are not valid
 UTF-8 are dropped instead of decoded lossily.
 
