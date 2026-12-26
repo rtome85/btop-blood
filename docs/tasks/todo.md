@@ -38,14 +38,14 @@ current monitor. Introduce only the bounded read/status primitives needed here.
 visible in the existing panels without waiting for the final Classic+ layout.
 
 **Acceptance criteria:**
-- [ ] The ST-02 fixture computes used/cache correctly; optional missing fields, invalid totals and disabled swap are distinguishable.
-- [ ] Snapshot values retain byte units and three numeric load averages; optional metadata/label errors cannot invalidate unrelated measurements.
-- [ ] Available panel space displays the new readouts without overwriting borders; small windows omit secondary values safely.
+- [x] The ST-02 fixture computes used/cache correctly; optional missing fields, invalid totals and disabled swap are distinguishable.
+- [x] Snapshot values retain byte units and three numeric load averages; optional metadata/label errors cannot invalidate unrelated measurements.
+- [x] Available panel space displays the new readouts without overwriting borders; small windows omit secondary values safely.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` covers the specified memory arithmetic, malformed fields, overflow and missing inputs.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] `./btop-blood --once` shows consistent RAM/swap/load values; inspect disabled-swap rendering with a fixture.
+- [x] `.blood/bin/blood test monitor_tests.blood` covers the specified memory arithmetic, malformed fields, overflow and missing inputs.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] `./btop-blood --once` shows consistent RAM/swap/load values; inspect disabled-swap rendering with a fixture.
 
 **Dependencies:** Task 1.
 **Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.

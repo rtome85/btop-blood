@@ -16,13 +16,25 @@ pub struct Process {
 @derive(Copy)
 pub struct Net { pub rx: u64 = 0, pub tx: u64 = 0 }
 
+// Bytes. A field the kernel did not report, or reported unusably, is absent rather than zero.
+// A zero swap total means swap is disabled. These categories overlap.
+pub struct Memory {
+    pub total: u64 = 0, pub available: Option<u64> = .None, pub used: Option<u64> = .None,
+    pub free: Option<u64> = .None, pub cache: Option<u64> = .None,
+    pub swap_total: Option<u64> = .None, pub swap_free: Option<u64> = .None,
+    pub swap_used: Option<u64> = .None
+}
+
+// Load averages in hundredths.
+@derive(Copy)
+pub struct Load { pub one: u64 = 0, pub five: u64 = 0, pub fifteen: u64 = 0 }
+
 pub struct Snapshot {
     pub cpus: Vec<Cpu> = [], pub procs: Vec<Process> = [],
-    pub memory: u64 = 0, pub available: u64 = 0,
-    pub swap: u64 = 0, pub swap_free: u64 = 0,
+    pub mem: Memory = Memory {},
     pub net: Net = Net {}, pub net_ok: bool = false,
     pub rx_rate: u64 = 0, pub tx_rate: u64 = 0,
-    pub at: u64 = 0, pub uptime: u64 = 0, pub load: str = "unavailable"
+    pub at: u64 = 0, pub uptime: u64 = 0, pub load: Option<Load> = .None
 }
 
 pub extern service Pages { fn getpagesize() -> i32 = "getpagesize" }
@@ -51,6 +63,8 @@ pub fn read_bounded(path: str, limit: u64) -> str needs { std.sys.Fs } fails { s
 
 // /proc/stat carries one long interrupt line, so it needs far more than the CPU rows.
 priv const STAT_LIMIT: u64 = 1048576
+priv const MEMINFO_LIMIT: u64 = 65536
+priv const SCALAR_LIMIT: u64 = 4096
 
 priv fn counter(s: str) -> u64 fails { std.Malformed } {
     let value: Option<u64> = try std.num.parse_u64(s)
@@ -108,12 +122,66 @@ priv fn same_cores(a: Vec<Cpu>, b: Vec<Cpu>) -> bool {
     true
 }
 
-pub fn mem_value(text: str, key: str) -> u64 {
+// A meminfo `Key: N kB` row in bytes.
+pub fn mem_value(text: str, key: str) -> Option<u64> {
     for line in text.lines() {
         let fields = std.text.split_whitespace(line)
-        if fields.len() >= 2 && fields[0] == key { return number(fields[1]) * 1024 }
+        if fields.len() == 0 || fields[0] != key { continue }
+        if fields.len() != 3 || fields[2] != "kB" { return .None }
+        let parsed: Option<u64> = try std.num.parse_u64(fields[1])
+        let .Some(kib) = parsed else { return .None }
+        return if kib > std.u64.MAX / 1024 { .None } else { .Some(kib * 1024) }
     }
-    0
+    .None
+}
+
+// `total - part`, absent when either is unknown or the part exceeds the total.
+priv fn remainder(total: u64, part: Option<u64>) -> Option<u64> {
+    let .Some(value) = part else { return .None }
+    if value > total { .None } else { .Some(total - value) }
+}
+
+priv fn at_most(total: u64, part: Option<u64>) -> Option<u64> {
+    let .Some(value) = part else { return .None }
+    if value > total { .None } else { .Some(value) }
+}
+
+priv fn cache_bytes(text: str, total: u64) -> Option<u64> {
+    let .Some(cached) = mem_value(text, "Cached:") else { return .None }
+    let .Some(slab) = mem_value(text, "SReclaimable:") else { return .None }
+    let .Some(shared) = mem_value(text, "Shmem:") else { return .None }
+    if slab > std.u64.MAX - cached { return .None }
+    .Some(std.num.min(total, delta(cached + slab, shared)))
+}
+
+pub fn parse_memory(text: str) -> Memory fails { std.Malformed } {
+    let total = mem_value(text, "MemTotal:") ?? 0
+    if total == 0 { fail std.Malformed { at: 0 } }
+    let available = at_most(total, mem_value(text, "MemAvailable:"))
+    let swap_total = mem_value(text, "SwapTotal:")
+    let swap_free: Option<u64> = if swap_total is .Some(size) { at_most(size, mem_value(text, "SwapFree:")) } else { .None }
+    let swap_used: Option<u64> = if swap_total is .Some(size) { remainder(size, swap_free) } else { .None }
+    Memory {
+        total, available, used: remainder(total, available),
+        free: at_most(total, mem_value(text, "MemFree:")), cache: cache_bytes(text, total),
+        swap_total, swap_free, swap_used
+    }
+}
+
+priv fn hundredths(s: str) -> Option<u64> {
+    let parsed: Option<f64> = try std.num.parse_f64(s)
+    let .Some(value) = parsed else { return .None }
+    // The range test also rejects NaN and infinity.
+    if value >= 0.0 && value < 1000000000.0 { .Some((value * 100.0 + 0.5).to_u64()) } else { .None }
+}
+
+pub fn parse_load(text: str) -> Option<Load> {
+    let fields = std.text.split_whitespace(text)
+    if fields.len() < 3 { return .None }
+    let .Some(one) = hundredths(fields[0]) else { return .None }
+    let .Some(five) = hundredths(fields[1]) else { return .None }
+    let .Some(fifteen) = hundredths(fields[2]) else { return .None }
+    .Some(Load { one, five, fifteen })
 }
 
 pub fn parse_net(text: str) -> Net {
@@ -144,13 +212,9 @@ pub fn parse_process(text: str, page_size: u64) -> Option<Process> {
 pub fn sample(previous: Snapshot) -> Snapshot needs { std.sys.Fs, Pages } fails { std.sys.IoError, std.Malformed } {
     let next = Snapshot { at: std.perf.now_ns() }
     next.cpus = parse_cpus(read_bounded("/proc/stat", STAT_LIMIT)?)?
-    let mem = std.sys.Fs.read_text("/proc/meminfo")?
-    next.memory = mem_value(mem, "MemTotal:")
-    if next.memory == 0 { fail std.Malformed { at: 0 } }
-    next.available = std.num.min(next.memory, mem_value(mem, "MemAvailable:"))
-    next.swap = mem_value(mem, "SwapTotal:")
-    next.swap_free = std.num.min(next.swap, mem_value(mem, "SwapFree:"))
-    next.load = (std.sys.Fs.read_text("/proc/loadavg") ?? "unavailable").trim()
+    next.mem = parse_memory(read_bounded("/proc/meminfo", MEMINFO_LIMIT)?)?
+    let load: Option<str> = try read_bounded("/proc/loadavg", SCALAR_LIMIT)
+    if load is .Some(text) { next.load = parse_load(text) }
     let up = std.text.split_whitespace(std.sys.Fs.read_text("/proc/uptime") ?? "0")
     if up.len() > 0 { next.uptime = (std.num.parse_f64(up[0]) ?? 0.0).to_u64() }
     let network: Option<str> = try std.sys.Fs.read_text("/proc/net/dev")

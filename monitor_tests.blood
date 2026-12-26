@@ -4,7 +4,11 @@ priv fn fixture() -> State {
     let state = State { host: "test-host", model: "Test CPU" }
     state.data = Snapshot {
         cpus: [Cpu { usage: .Some(425) }, Cpu { id: .Some(0), usage: .Some(320) }, Cpu { id: .Some(1), usage: .Some(530) }],
-        memory: 16 * 1024 * 1024 * 1024, available: 8 * 1024 * 1024 * 1024,
+        mem: Memory {
+            total: 16 * 1024 * 1024 * 1024, available: .Some(8 * 1024 * 1024 * 1024),
+            used: .Some(8 * 1024 * 1024 * 1024), free: .Some(1024 * 1024 * 1024),
+            cache: .Some(2 * 1024 * 1024 * 1024), swap_total: .Some(0), swap_free: .Some(0), swap_used: .Some(0)
+        },
         procs: [Process { pid: 42, name: "worker", state: "S", ticks: 150, started: 500, rss: 16384, cpu: .Some(250) }],
         net_ok: true, rx_rate: 4096, tx_rate: 1024
     }
@@ -46,8 +50,8 @@ test "process stat accepts parentheses and spaces in command names" {
 }
 
 test "memory and network parsers tolerate spacing and omit loopback" {
-    assert mem_value("MemTotal:  100 kB\nMemAvailable:\t25 kB\n", "MemAvailable:") == 25600
-    assert mem_value("MemTotal: 100 kB", "Missing:") == 0
+    assert (mem_value("MemTotal:  100 kB\nMemAvailable:\t25 kB\n", "MemAvailable:") ?? 0) == 25600
+    assert mem_value("MemTotal: 100 kB", "Missing:").is_none()
     let net = parse_net("  lo: 999 0 0 0 0 0 0 0 999\neth0: 100 0 0 0 0 0 0 0 200\nwlan0: 50 0 0 0 0 0 0 0 60\nbroken")
     assert net.rx == 150
     assert net.tx == 260
@@ -115,8 +119,8 @@ test "sampling computes deltas, detects PID reuse and skips vanished processes" 
             assert p.rss > 0
             if p.pid == 42 { assert (p.cpu ?? 0) == 500 } else { assert p.cpu.is_none() }
         }
-        assert next.memory == 102400
-        assert next.available == 25600
+        assert next.mem.total == 102400
+        assert (next.mem.available ?? 0) == 25600
         assert next.net.rx == 2000
         assert next.rx_rate == 0
     }
@@ -238,4 +242,51 @@ test "warming CPU reads as unknown, never zero" {
     assert out.contains("TOTAL  --")
     assert out.contains(" 7 ")
     assert !out.contains("0.0%")
+}
+
+test "memory categories follow the kernel fields" {
+    let mem = parse_memory("MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 400 kB\nCached: 250 kB\nSReclaimable: 50 kB\nShmem: 20 kB\nSwapTotal: 80 kB\nSwapFree: 30 kB\n")?
+    assert mem.total == 1000 * 1024
+    assert (mem.used ?? 0) == 600 * 1024
+    assert (mem.cache ?? 0) == 280 * 1024
+    assert (mem.free ?? 0) == 100 * 1024
+    assert (mem.swap_used ?? 0) == 50 * 1024
+}
+
+test "missing, malformed and overflowing memory fields stay unknown" {
+    let bare = parse_memory("MemTotal: 1000 kB\n")?
+    assert bare.used.is_none() && bare.free.is_none() && bare.cache.is_none()
+    assert bare.swap_total.is_none() && bare.swap_used.is_none()
+    let bad = parse_memory("MemTotal: 1000 kB\nMemAvailable: 2000 kB\nMemFree: x kB\nCached: 18446744073709551615 kB\nSReclaimable: 1 kB\nShmem: 1 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n")?
+    assert bad.used.is_none() && bad.available.is_none() && bad.free.is_none() && bad.cache.is_none()
+    assert (bad.swap_total ?? 9) == 0 && (bad.swap_used ?? 9) == 0
+    for text in ["", "MemTotal: 0 kB\n", "MemTotal: x kB\n", "MemTotal: 18014398509481984 kB\n"] {
+        let parsed: Option<Memory> = try parse_memory(text)
+        assert parsed.is_none()
+    }
+}
+
+test "load averages are three numbers or unknown" {
+    let .Some(load) = parse_load("0.52 1.05 12.00 2/900 1234\n") else { assert false; return }
+    assert load.one == 52 && load.five == 105 && load.fifteen == 1200
+    assert load_reading(.Some(load)) == "load 0.52 1.05 12.00"
+    assert parse_load("0.5 nan 1").is_none()
+    assert parse_load("0.5 1").is_none()
+    assert load_reading(.None) == "load --"
+}
+
+test "memory panel shows disabled swap and unknowns, and fits the minimum size" {
+    let state = fixture()
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+    draw(mut screen.grid, state)
+    let wide = grid_text(screen.grid)
+    assert wide.contains("SWAP disabled") && wide.contains("free       1.0 GiB") && wide.contains("cache      2.0 GiB")
+    state.data.mem = Memory { total: 1024 }
+    draw(mut screen.grid, state)
+    let unknown = grid_text(screen.grid)
+    assert unknown.contains("RAM  -- / 1.0 KiB") && unknown.contains("SWAP -- / --") && unknown.contains("available  --")
+    screen.fit(80, 24)
+    draw(mut screen.grid, state)
+    let small = grid_text(screen.grid)
+    assert small.contains("RAM  --") && !small.contains("cache")
 }
