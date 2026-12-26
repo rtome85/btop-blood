@@ -1103,3 +1103,70 @@ test "numbers keep their last digit and unit at every reference size" {
     assert small.contains("load 123.45 123.45 123.45") && !small.contains("User")
     assert small.contains("rows 1-6") && small.contains("4000005") && !small.contains("4000006")
 }
+
+test "the RX ceiling is a power of two holding every visible rate, from 1 KiB/s" {
+    assert rx_ceiling([]) == 1024
+    assert rx_ceiling([.None, .Some(0)]) == 1024
+    assert rx_ceiling([.Some(1024)]) == 1024
+    assert rx_ceiling([.Some(1025), .Some(9)]) == 2048
+    assert rx_ceiling([.Some(3145728), .None]) == 4194304
+}
+
+priv fn plot_rows(columns: Vec<Option<u64>>, ceiling: u64) -> str {
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, columns.len().to_u16(), 3)
+    graph(mut screen.grid, 0, 0, 3, columns, ceiling, 0xffffff, 0x444444)
+    grid_text(screen.grid)
+}
+
+test "a trace keeps zeros, peaks and gaps apart and fills under its edge" {
+    let out = plot_rows([.None, .Some(0), .Some(1), .Some(500), .None, .Some(1000), .Some(5000)], 1000)
+    assert out == "     ██\n   ▄ ██\n ▁▁█ ██\n"
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 1, 3)
+    graph(mut screen.grid, 0, 0, 3, [.Some(1000)], 1000, 0xffffff, 0x444444)
+    assert terminal.cell_style(screen.grid, 0, 0).fg != terminal.cell_style(screen.grid, 0, 2).fg
+}
+
+test "irregular samples keep their spike and leave the failed interval empty" {
+    let history: Vec<Point> = []
+    record(mut history, 0, .Some(100))
+    record(mut history, 1000000000, .Some(100))
+    record(mut history, 1500000000, .Some(1000))
+    record(mut history, 4000000000, .None)
+    record(mut history, 30000000000, .None)
+    record(mut history, 31000000000, .Some(100))
+    record(mut history, 59999000000, .Some(100))
+    let columns = bucket(history, 20)
+    assert columns.len() == 20
+    assert columns[0] == .Some(1000)
+    for column in 1..10 { assert columns[column].is_none() }
+    assert columns[19] == .Some(100)
+}
+
+test "both traces are scaled and dated in the full profile only" {
+    let state = fixture()
+    state.rx_history = [Point { at: 1000000000, value: .Some(3145728) }]
+    let full = screen_text(state, 144, 44)
+    assert full.contains("100%") && full.contains("4M/s") && full.contains("-60s") && full.contains("RX") && full.contains("now")
+    let compact_view = screen_text(state, 80, 24)
+    assert !compact_view.contains("-60s") && !compact_view.contains("100%") && compact_view.contains("↓ 4.0 KiB/s")
+    state.rx_history = [Point { at: 1000000000, value: .Some(0) }]
+    let idle = screen_text(state, 144, 44)
+    assert idle.contains("1K/s") && !idle.contains("warming up")
+}
+
+test "warming up, stale, paused and missing readings look different" {
+    let state = fixture()
+    state.history = []
+    state.rx_history = []
+    state.data.rx_rate = .None
+    let cold = screen_text(state, 144, 44)
+    assert cold.contains("warming up") && cold.contains("↓ download") && cold.contains("● LIVE")
+    state.paused = true
+    let paused = screen_text(state, 144, 44)
+    assert paused.contains("1 cpu · PAUSED") && paused.contains("3 net · eth0 · PAUSED") && paused.contains("● PAUSED")
+    state.data.cpu_stale = true
+    let stale = screen_text(state, 144, 44)
+    assert stale.contains("1 cpu · STALE") && stale.contains("● PAUSED · STALE")
+    state.data.net_ok = false
+    assert screen_text(state, 144, 44).contains("network data N/A")
+}

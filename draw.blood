@@ -12,6 +12,8 @@ priv const TEAL: u32 = 0x8bd5ca
 priv const GOLD: u32 = 0xeed49f
 priv const SELECTED: u32 = 0x364a52
 priv const HEADING: u32 = 0x2e3140
+priv const PURPLE_FILL: u32 = 0x4a4265
+priv const RED_FILL: u32 = 0x5e3f4e
 
 pub fn percent(tenths: u64) -> str { "${tenths / 10}.${tenths % 10}%" }
 
@@ -53,7 +55,10 @@ pub fn speed(rate: Option<u64>) -> str {
     "${human(value)}/s"
 }
 
-priv fn stale(flag: bool) -> str { if flag { " · STALE" } else { "" } }
+// What a panel's title says about its readings: kept from a failed read, or frozen.
+priv fn condition(s: State, stale: bool) -> str {
+    if stale { " · STALE" } else if s.paused { " · PAUSED" } else { "" }
+}
 
 priv fn status(s: State) -> str {
     let old = s.data.cpu_stale || s.data.mem_stale
@@ -116,18 +121,44 @@ priv fn meter(mut g: terminal.Grid, x: u64, y: u64, width: u64, usage: u64, colo
     for i in 0..width { text(mut g, x + i, y, 1, if i < filled { "━" } else { "╌" }, if i < filled { color } else { TRACK }) }
 }
 
-priv fn graph(mut g: terminal.Grid, x: u64, y: u64, w: u64, h: u64, history: Vec<Point>, color: u32) {
-    let columns = bucket(history, w)
-    let glyphs = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]
-    for col in 0..w {
-        let .Some(usage) = columns[col] else { continue }
-        // A measured zero keeps a baseline so it stays distinct from a gap.
-        let level = std.num.max(1, std.num.min(1000, usage) * h * 8 / 1000)
-        for row in 0..h {
-            let amount = std.num.min(8, delta(level, (h - row - 1) * 8))
-            text(mut g, x + col, y + row, 1, glyphs[amount], color)
+// One column per value, filled from the bottom up to `ceiling`: the top cell of each column
+// is its edge and the cells under it are the quieter fill. An absent value leaves the column
+// empty, and a measured zero keeps a baseline so it stays distinct from a gap.
+pub fn graph(mut g: terminal.Grid, x: u64, y: u64, h: u64, columns: Vec<Option<u64>>, ceiling: u64, color: u32, fill: u32) {
+    for col in 0..columns.len() {
+        let .Some(value) = columns[col] else { continue }
+        let level = std.num.max(1, std.num.min(value, ceiling) * h * 8 / ceiling)
+        let top = h - (level + 7) / 8
+        for row in top..h {
+            let eighths = std.num.min(8, level - (h - row - 1) * 8)
+            terminal.put_eighth_v(mut g, x + col, y + row, eighths.to_u8(), pen(if row == top { color } else { fill }))
         }
     }
+}
+
+// The smallest power of two, at least 1 KiB/s, that holds every visible rate.
+pub fn rx_ceiling(columns: Vec<Option<u64>>) -> u64 {
+    let peak: u64 = 0
+    for column in columns {
+        if column is .Some(value) { peak = std.num.max(peak, value) }
+    }
+    let ceiling: u64 = 1024
+    while ceiling < peak && ceiling < 4611686018427387904 { ceiling *= 2 }
+    ceiling
+}
+
+priv fn unmeasured(columns: Vec<Option<u64>>) -> bool {
+    for column in columns {
+        if column.is_some() { return false }
+    }
+    true
+}
+
+// The plot's time span under `width` columns, or nothing where both ends cannot be named.
+priv fn time_axis(mut g: terminal.Grid, x: u64, y: u64, width: u64) {
+    if width < 12 { return }
+    text(mut g, x, y, 4, "-60s", MUTED)
+    text(mut g, x + width - 3, y, 3, "now", MUTED)
 }
 
 priv fn degrees(reading: Gauge) -> str {
@@ -301,11 +332,42 @@ priv fn core_grid(mut g: terminal.Grid, cpus: Vec<Cpu>, x: u64, y: u64, width: u
     visible
 }
 
+// The full profile scales and dates the trace; the compact one gives it every cell.
+priv fn cpu_plot(mut g: terminal.Grid, s: State, full: bool, x: u64, y: u64, width: u64, height: u64) {
+    let left: u64 = if full { 5 } else { 0 }
+    let rows: u64 = if full { height - 1 } else { height }
+    let columns = bucket(s.history, width - left)
+    graph(mut g, x + left, y, rows, columns, 1000, PURPLE, PURPLE_FILL)
+    if unmeasured(columns) { text(mut g, x + left, y + rows - 1, width - left, "warming up", MUTED) }
+    if full {
+        text(mut g, x, y, 4, "100%", MUTED)
+        text(mut g, x, y + rows - 1, 4, "   0", MUTED)
+        time_axis(mut g, x + left, y + rows, width - left)
+    }
+}
+
+// Download only; upload is a number. The full profile adds the scale and the time span.
+priv fn rx_plot(mut g: terminal.Grid, s: State, full: bool, x: u64, y: u64, width: u64, height: u64) {
+    let left: u64 = if full { 7 } else { 0 }
+    let rows: u64 = if full { height - 1 } else { height }
+    if width < left + 8 { return }
+    let columns = bucket(s.rx_history, width - left)
+    let ceiling = rx_ceiling(columns)
+    graph(mut g, x + left, y, rows, columns, ceiling, RED, RED_FILL)
+    if unmeasured(columns) { text(mut g, x + left, y + rows - 1, width - left, "warming up", MUTED) }
+    if full {
+        text(mut g, x, y, 6, "${compact(ceiling)}/s", MUTED)
+        text(mut g, x, y + rows - 1, 6, "     0", MUTED)
+        time_axis(mut g, x + left, y + rows, width - left)
+        if width - left >= 18 { text(mut g, x + left + (width - left) / 2 - 1, y + rows, 2, "RX", RED) }
+    }
+}
+
 // Returns whether the load averages found room here; the footer carries them otherwise.
 priv fn cpu_panel(mut g: terminal.Grid, s: State, at: Layout) -> bool {
     let box = at.cpu
     let device = if !at.full && s.hw.gpu is .Some(gpu) { " · ${gpu.name}" } else { "" }
-    panel(mut g, box.x, box.y, box.w, box.h, "1 cpu${stale(s.data.cpu_stale)}$device", PURPLE, s.focus is .Cpu)
+    panel(mut g, box.x, box.y, box.w, box.h, "1 cpu${condition(s, s.data.cpu_stale)}$device", PURPLE, s.focus is .Cpu)
     let x = box.x + 2
     let inner = box.w - 4
     let bottom = box.y + box.h - 2
@@ -322,8 +384,7 @@ priv fn cpu_panel(mut g: terminal.Grid, s: State, at: Layout) -> bool {
     let sensors_x = if beside { x + 16 } else { x }
     let sensors_w = if beside { left - 16 } else { left }
     text(mut g, sensors_x, sensors_y, sensors_w, cpu_line(s.hw, sensors_w), INK)
-    let top = sensors_y + 1
-    graph(mut g, x, top, left, bottom + 1 - top, s.history, PURPLE)
+    cpu_plot(mut g, s, at.full, x, sensors_y + 1, left, bottom - sensors_y)
 
     let cores = delta(s.data.cpus.len(), 1)
     let first = box.y + if at.full { 3 } else { 2 }
@@ -441,7 +502,7 @@ priv fn memory_compact(mut g: terminal.Grid, s: State, box: Area) {
 
 priv fn memory_panel(mut g: terminal.Grid, s: State, at: Layout) {
     let box = at.mem
-    panel(mut g, box.x, box.y, box.w, box.h, "2 mem${stale(s.data.mem_stale)}", GREEN, s.focus is .Mem)
+    panel(mut g, box.x, box.y, box.w, box.h, "2 mem${condition(s, s.data.mem_stale)}", GREEN, s.focus is .Mem)
     if at.full { memory_full(mut g, s, box) } else { memory_compact(mut g, s, box) }
 }
 
@@ -452,6 +513,7 @@ priv fn network_panel(mut g: terminal.Grid, s: State, at: Layout) {
     let box = at.net
     let title: str = "3 net"
     if s.shown is .Some(id) { title = "3 net · ${terminal.sanitize_visible(id.name)}" }
+    title.push(condition(s, false))
     panel(mut g, box.x, box.y, box.w, box.h, title, RED, s.focus is .Net)
     let x = box.x + 2
     let y = box.y + 1
@@ -464,6 +526,7 @@ priv fn network_panel(mut g: terminal.Grid, s: State, at: Layout) {
         return
     }
     let nic = s.data.nics[index]
+    rx_plot(mut g, s, at.full, x, y, delta(inner, NET_VALUES + 1), rows)
     let vx = x + delta(inner, NET_VALUES)
     let down = "↓ ${speed(s.data.rx_rate)}"
     let up = "↑ ${speed(s.data.tx_rate)}"
@@ -513,7 +576,7 @@ priv fn process_panel(mut g: terminal.Grid, s: State, at: Layout) {
     let box = at.proc
     let x = box.x
     let w = box.w
-    panel(mut g, x, box.y, w, box.h, "4 proc${stale(s.data.procs_stale)}", TEAL, s.focus is .Proc)
+    panel(mut g, x, box.y, w, box.h, "4 proc${condition(s, s.data.procs_stale)}", TEAL, s.focus is .Proc)
     let query = active_query(s)
     let list = matching(s.data.procs, query)
     let total = list.len()
