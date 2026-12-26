@@ -124,18 +124,32 @@ priv fn memory_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: 
         if !disabled { meter(mut g, x + 2, y + 5, w - 4, ratio(mem.swap_used ?? 0, mem.swap_total ?? 0), PURPLE) }
         text(mut g, x + 2, y + 6, w - 4, "free       ${amount(mem.free)}", MUTED)
         text(mut g, x + 2, y + 7, w - 4, "cache      ${amount(mem.cache)}", MUTED)
-        root_rows(mut g, s, x + 2, y + 8, w - 4, 3)
+        root_rows(mut g, s, x + 2, y + 8, w - 4, 4)
     } else if h > 6 {
         root_rows(mut g, s, x + 2, y + 5, w - 4, h - 6)
     }
 }
 
-// The root filesystem in up to `rows` rows: sizes, meter, then what is left.
+// Rates of the root device, named where the whole name fits.
+priv fn root_traffic(io: RootIo, width: u64) -> str {
+    if io.device == "" { return "I/O N/A · ${io.reason}" }
+    let name = terminal.sanitize_visible(io.device)
+    if io.reason != "" { return "I/O N/A · $name" }
+    let rates = "R ${speed(io.read_rate)} W ${speed(io.write_rate)}"
+    let named = "$rates · $name"
+    if std.text.str_width(named) <= width { move named } else { move rates }
+}
+
+// The root filesystem in up to `rows` rows. Sizes come first, then device traffic, the
+// meter and what is left; capacity and traffic fail independently.
 priv fn root_rows(mut g: terminal.Grid, s: State, x: u64, y: u64, width: u64, rows: u64) {
+    let traffic = root_traffic(s.hw.io, width)
+    let below = if rows > 2 { y + 2 } else { y + 1 }
+    if rows > 1 { text(mut g, x, below, width, traffic, CYAN) }
     let .Some(root) = s.hw.root else { text(mut g, x, y, width, "ROOT N/A", MUTED); return }
     text(mut g, x, y, width, "ROOT ${human(root.used)} / ${human(root.total)}", INK)
-    if rows > 1 { meter(mut g, x, y + 1, width, ratio(root.used, root.total), GOLD) }
-    if rows > 2 { text(mut g, x, y + 2, width, "available  ${human(root.available)}", MUTED) }
+    if rows > 2 { meter(mut g, x, y + 1, width, ratio(root.used, root.total), GOLD) }
+    if rows > 3 { text(mut g, x, y + 3, width, "available  ${human(root.available)}", MUTED) }
 }
 
 priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
@@ -246,7 +260,7 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     let h = g.rows - y - 3
     let left = std.num.max(29, g.cols / 3)
     // Memory and the root filesystem take what the network panel does not need.
-    let mem_h = if h >= 18 { std.num.min(14, h - 8) } else { h / 2 }
+    let mem_h = if h >= 18 { std.num.min(14, h - 8) } else if h >= 14 { h - 6 } else { h / 2 }
     memory_panel(mut g, s, 1, y, left, mem_h)
     network_panel(mut g, s, 1, y + mem_h, left, h - mem_h)
     process_panel(mut g, s, left + 2, y, g.cols - left - 3, h)

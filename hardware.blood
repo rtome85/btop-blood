@@ -5,8 +5,29 @@ namespace btop
 @derive(Copy)
 pub struct Capacity { pub total: u64 = 0, pub used: u64 = 0, pub available: u64 = 0 }
 
+// The visible `/` mount: its `major:minor`, filesystem type and source.
+pub struct Mount { pub number: str, pub kind: str, pub source: str }
+
+// Cumulative bytes moved by one block device at one instant.
+@derive(Copy)
+pub struct IoSample { pub at: u64 = 0, pub read: u64 = 0, pub written: u64 = 0 }
+
+// Traffic of the one block device behind `/`. An empty `device` means it could not be
+// attributed, and `reason` says why.
+pub struct RootIo {
+    pub device: str = "", pub number: str = "", pub reason: str = "",
+    pub found_at: Option<u64> = .None, pub last: Option<IoSample> = .None,
+    pub read_rate: Option<u64> = .None, pub write_rate: Option<u64> = .None
+}
+
+pub struct Unattributed { pub reason: str }
+
 // Everything optional about the machine, prepared for drawing. Absent means unavailable.
-pub struct Hardware { pub root: Option<Capacity> = .None }
+pub struct Hardware { pub root: Option<Capacity> = .None, pub io: RootIo = RootIo {} }
+
+priv const MOUNT_LIMIT: u64 = 1048576
+priv const DEVICE_LIMIT: u64 = 4096
+priv const REDISCOVER: u64 = 5000000000
 
 priv fn bytes(blocks: u64, size: u64) -> Option<u64> {
     if size != 0 && blocks > std.u64.MAX / size { .None } else { .Some(blocks * size) }
@@ -24,6 +45,165 @@ priv fn root_capacity() -> Option<Capacity> needs { Libc } {
     capacity(fs)
 }
 
-pub fn collect() -> Hardware needs { Libc } {
-    Hardware { root: root_capacity() }
+// mountinfo writes space, tab, newline and backslash as three octal digits.
+priv fn unescape(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < bytes.len() {
+        let code: Option<u64> = if bytes[i] == '\\' && i + 3 < bytes.len() {
+            try std.num.parse_u64_radix(text[i + 1..i + 4], 8)
+        } else {
+            .None
+        }
+        if code is .Some(value) {
+            out.push_byte(value.to_u8())
+            i += 4
+        } else {
+            out.push_byte(bytes[i])
+            i += 1
+        }
+    }
+    out.to_str() ?? text.clone()
+}
+
+// The last mount on `/` hides the earlier ones.
+pub fn root_mount(text: str) -> Option<Mount> {
+    let found: Option<Mount> = .None
+    for line in text.lines() {
+        // id parent major:minor root point options [optional...] - type source options
+        let f = std.text.split_whitespace(line)
+        if f.len() < 10 || f[4] != "/" { continue }
+        for i in 6..f.len() - 2 {
+            if f[i] != "-" { continue }
+            found = .Some(Mount { number: f[2].clone(), kind: f[i + 1].clone(), source: unescape(f[i + 2]) })
+            break
+        }
+    }
+    move found
+}
+
+priv fn last_part(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn device_name(number: str) -> Option<str> needs { std.sys.Fs } {
+    let text: Option<str> = try read_bounded("/sys/dev/block/$number/uevent", DEVICE_LIMIT)
+    let .Some(uevent) = text else { return .None }
+    for line in uevent.lines() {
+        if line.starts_with("DEVNAME=") { return .Some(line[8..line.len()].clone()) }
+    }
+    .None
+}
+
+priv fn members(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let listed: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(path)
+    let .Some(entries) = listed else { return [] }
+    let names: Vec<str> = []
+    for entry in entries { names.push(entry.name.clone()) }
+    move names
+}
+
+// btrfs mounts carry an anonymous device number, so the source path is followed to its
+// device, which must be the only member of its filesystem.
+priv fn btrfs_device(source: str) -> (str, str) needs { std.sys.Fs } fails { Unattributed } {
+    let unknown = "unknown btrfs device"
+    if !source.starts_with("/dev/") { fail Unattributed { reason: unknown.clone() } }
+    let target: Option<str> = try std.sys.Fs.resolve(source)
+    let .Some(path) = target else { fail Unattributed { reason: unknown.clone() } }
+    let name = last_part(path)
+    for id in members("/sys/fs/btrfs") {
+        let devices = members("/sys/fs/btrfs/$id/devices")
+        if !devices.contains(name) { continue }
+        if devices.len() != 1 { fail Unattributed { reason: "multi-device btrfs" } }
+        let number: Option<str> = try read_bounded("/sys/class/block/$name/dev", DEVICE_LIMIT)
+        let .Some(text) = number else { break }
+        return (move name, text.trim().clone())
+    }
+    fail Unattributed { reason: move unknown }
+}
+
+// The name and number of the block device behind `/`.
+priv fn root_device() -> (str, str) needs { std.sys.Fs } fails { Unattributed } {
+    let text: Option<str> = try read_bounded("/proc/self/mountinfo", MOUNT_LIMIT)
+    let .Some(table) = text else { fail Unattributed { reason: "mounts unreadable" } }
+    let .Some(mount) = root_mount(table) else { fail Unattributed { reason: "no root mount" } }
+    if !mount.number.starts_with("0:") {
+        let .Some(name) = device_name(mount.number) else { fail Unattributed { reason: "no block device" } }
+        return (move name, mount.number.clone())
+    }
+    if mount.kind != "btrfs" { fail Unattributed { reason: terminal.sanitize_visible(mount.kind) } }
+    btrfs_device(mount.source)?
+}
+
+// Block statistics count 512-byte sectors whatever the hardware sector size.
+priv fn sectors(text: str) -> Option<u64> {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    let .Some(count) = parsed else { return .None }
+    bytes(count, 512)
+}
+
+priv fn read_counters(device: str, number: str, at: u64) -> Option<IoSample> needs { std.sys.Fs } {
+    // Device numbers are reused, so the name must still match.
+    let .Some(name) = device_name(number) else { return .None }
+    if name != device { return .None }
+    let text: Option<str> = try read_bounded("/sys/dev/block/$number/stat", DEVICE_LIMIT)
+    let .Some(stat) = text else { return .None }
+    let f = std.text.split_whitespace(stat)
+    if f.len() < 11 { return .None }
+    let .Some(read) = sectors(f[2]) else { return .None }
+    let .Some(written) = sectors(f[6]) else { return .None }
+    .Some(IoSample { at, read, written })
+}
+
+// Read and write bytes per second; both warm up again if either counter went backwards.
+pub fn io_rates(before: IoSample, after: IoSample) -> (Option<u64>, Option<u64>) {
+    if after.read < before.read || after.written < before.written { return (.None, .None) }
+    let elapsed = delta(after.at, before.at)
+    (rate(after.read, before.read, elapsed), rate(after.written, before.written, elapsed))
+}
+
+priv fn root_io(prior: RootIo, now: u64, rebase: bool) -> RootIo needs { std.sys.Fs } {
+    let io = RootIo {
+        device: prior.device.clone(), number: prior.number.clone(), reason: prior.reason.clone(),
+        found_at: prior.found_at, last: if rebase { .None } else { prior.last }
+    }
+    let due = if io.found_at is .Some(at) { delta(now, at) >= REDISCOVER } else { true }
+    if due {
+        let found: Result<(str, str), Unattributed> = try root_device()
+        match found {
+            .Ok(pair) => {
+                if pair.0 != io.device || pair.1 != io.number { io.last = .None }
+                io.device = pair.0.clone()
+                io.number = pair.1.clone()
+                io.reason = ""
+            }
+            .Err(e) => {
+                io.device = ""
+                io.number = ""
+                io.reason = e.reason.clone()
+                io.last = .None
+            }
+        }
+        io.found_at = .Some(now)
+    }
+    if io.device == "" { return move io }
+    let sample = read_counters(io.device, io.number, now)
+    if sample is .Some(current) {
+        io.reason = ""
+        if io.last is .Some(before) {
+            let rates = io_rates(before, current)
+            io.read_rate = rates.0
+            io.write_rate = rates.1
+        }
+    } else {
+        io.reason = "counters unreadable"
+    }
+    io.last = sample
+    move io
+}
+
+pub fn collect(prior: Hardware, now: u64, rebase: bool) -> Hardware needs { std.sys.Fs, Libc } {
+    Hardware { root: root_capacity(), io: root_io(prior.io, now, rebase) }
 }

@@ -19,8 +19,8 @@ test "impossible, empty and overflowing filesystem counts are unavailable" {
 }
 
 test "the real root filesystem is measured through the libc boundary" {
-    provide { Libc } {
-        let .Some(root) = collect().root else { assert false; return }
+    provide { std.sys.MemFs, Libc } {
+        let .Some(root) = collect(Hardware {}, 1, false).root else { assert false; return }
         assert root.total > 0 && root.used <= root.total && root.available <= root.total
     }
 }
@@ -51,4 +51,130 @@ test "root capacity shows where there is room, and N/A when it cannot be read" {
     assert !rendered(state, 80, 24).contains("ROOT")
     state.hw = Hardware {}
     assert rendered(state, 120, 40).contains("ROOT N/A")
+}
+
+priv fn mount(number: str, point: str, kind: str, source: str) -> str {
+    "35 2 $number / $point rw,noatime shared:1 - $kind $source rw\n"
+}
+
+priv fn block(name: str, number: str, read: u64, written: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/sys/dev/block/$number")?
+    std.sys.Fs.make_dir_all("/sys/class/block/$name")?
+    std.sys.write_text("/sys/dev/block/$number/uevent", "MAJOR=1\nDEVNAME=$name\n")?
+    std.sys.write_text("/sys/dev/block/$number/stat", "1 0 $read 0 1 0 $written 0 0 0 0\n")?
+    std.sys.write_text("/sys/class/block/$name/dev", "$number\n")?
+}
+
+priv fn mounts(table: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/proc/self")?
+    std.sys.write_text("/proc/self/mountinfo", table)?
+}
+
+priv fn member(filesystem: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/sys/fs/btrfs/$filesystem/devices/$name")?
+}
+
+test "the visible root mount is found past optional fields and escapes" {
+    let table = "${mount("8:1", "/", "ext4", "/dev/old")}36 35 8:2 / /home rw - ext4 /dev/home rw\n37 35 0:30 /@ / rw shared:1 master:2 - btrfs /dev/mapper/my\\040disk rw\nshort line\n"
+    let .Some(root) = root_mount(table) else { assert false; return }
+    assert root.number == "0:30" && root.kind == "btrfs" && root.source == "/dev/mapper/my disk"
+    assert root_mount("36 35 8:2 / /home rw - ext4 /dev/home rw\n").is_none()
+}
+
+test "2048 sectors over two seconds is 524288 bytes a second" {
+    let rates = io_rates(IoSample { at: SECOND }, IoSample { at: 3 * SECOND, read: 2048 * 512, written: 0 })
+    assert (rates.0 ?? 0) == 524288 && (rates.1 ?? 9) == 0
+    let reset = io_rates(IoSample { at: SECOND, read: 10, written: 10 }, IoSample { at: 2 * SECOND, read: 20, written: 5 })
+    assert reset.0.is_none() && reset.1.is_none()
+}
+
+test "a partition root counts only itself, and resets and replacement warm up" {
+    provide { std.sys.MemFs, Libc } {
+        mounts(mount("259:2", "/", "ext4", "/dev/nvme0n1p2"))?
+        block("nvme0n1", "259:0", 90000, 90000)?
+        block("nvme0n1p2", "259:2", 0, 0)?
+        let first = collect(Hardware {}, SECOND, false)
+        assert first.io.device == "nvme0n1p2" && first.io.read_rate.is_none()
+        block("nvme0n1", "259:0", 990000, 990000)?
+        block("nvme0n1p2", "259:2", 2048, 4096)?
+        let second = collect(first, 3 * SECOND, false)
+        assert (second.io.read_rate ?? 0) == 524288 && (second.io.write_rate ?? 0) == 1048576
+        let resumed = collect(second, 4 * SECOND, true)
+        assert resumed.io.read_rate.is_none() && resumed.io.write_rate.is_none()
+
+        block("nvme0n1p2", "259:2", 1, 1)?
+        assert collect(second, 4 * SECOND, false).io.read_rate.is_none()
+
+        // The number is reused by another device before the next discovery.
+        block("sda1", "259:2", 9000, 9000)?
+        let replaced = collect(second, 4 * SECOND, false)
+        assert replaced.io.reason == "counters unreadable" && replaced.io.read_rate.is_none()
+        let found = collect(replaced, 7 * SECOND, false)
+        assert found.io.device == "sda1" && found.io.reason == "" && found.io.read_rate.is_none()
+    }
+}
+
+test "a mapper root is attributed to the mapper device alone" {
+    provide { std.sys.MemFs, Libc } {
+        mounts(mount("253:0", "/", "ext4", "/dev/mapper/root"))?
+        block("dm-0", "253:0", 10, 20)?
+        block("nvme0n1p2", "259:2", 99, 99)?
+        let io = collect(Hardware {}, SECOND, false).io
+        assert io.device == "dm-0" && (io.last ?? IoSample {}).read == 10 * 512
+    }
+}
+
+test "single-device btrfs resolves its source to a block device" {
+    provide { std.sys.MemFs, Libc } {
+        mounts(mount("0:32", "/", "btrfs", "/dev/mapper/root"))?
+        std.sys.Fs.make_dir_all("/dev/mapper")?
+        std.sys.write_text("/dev/dm-0", "")?
+        std.sys.Fs.symlink("../dm-0", "/dev/mapper/root")?
+        block("dm-0", "253:0", 10, 20)?
+        member("aaaa", "sdz")?
+        member("bbbb", "dm-0")?
+        let io = collect(Hardware {}, SECOND, false).io
+        assert io.device == "dm-0" && io.number == "253:0" && io.reason == ""
+
+        member("bbbb", "sdb")?
+        let shared = collect(Hardware {}, SECOND, false).io
+        assert shared.device == "" && shared.reason == "multi-device btrfs"
+    }
+}
+
+test "roots without one block device say why and keep their capacity" {
+    provide { std.sys.MemFs, Libc } {
+        for pair in [("0:5", "overlay"), ("0:6", "tmpfs"), ("0:7", "nfs4"), ("8:9", "ext4")] {
+            mounts(mount(pair.0, "/", pair.1, "source"))?
+            let hw = collect(Hardware {}, SECOND, false)
+            assert hw.root.is_some() && hw.io.device == "" && hw.io.last.is_none()
+            assert hw.io.reason == if pair.1 == "ext4" { "no block device" } else { pair.1 }
+        }
+        mounts(mount("0:8", "/", "btrfs", "/dev/missing"))?
+        assert collect(Hardware {}, SECOND, false).io.reason == "unknown btrfs device"
+    }
+}
+
+test "the root device is rediscovered no more than every five seconds" {
+    provide { std.sys.MemFs, Libc } {
+        let absent = collect(Hardware {}, SECOND, false)
+        assert absent.io.reason == "mounts unreadable"
+        mounts(mount("8:1", "/", "ext4", "/dev/sda1"))?
+        block("sda1", "8:1", 0, 0)?
+        let early = collect(absent, 5 * SECOND, false)
+        assert early.io.device == ""
+        assert collect(early, 6 * SECOND, false).io.device == "sda1"
+    }
+}
+
+test "root traffic is labelled with its device, and N/A is explicit" {
+    let state = measured()
+    state.hw.io = RootIo { device: "dm-0", read_rate: .Some(524288), write_rate: .Some(1024) }
+    let wide = rendered(state, 120, 40)
+    assert wide.contains("R 512.0 KiB/s W 1.0 KiB/s · dm-0")
+    assert rendered(state, 100, 30).contains("R 512.0 KiB/s W 1.0 KiB/s")
+    state.hw.io = RootIo { reason: "overlay" }
+    state.hw.root = .None
+    let none = rendered(state, 120, 40)
+    assert none.contains("ROOT N/A") && none.contains("I/O N/A · overlay")
 }

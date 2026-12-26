@@ -27,7 +27,7 @@ pub fn refresh(mut state: State) needs { std.sys.Fs, Pages, Libc } fails { std.M
     state.shown = traffic.shown.clone()
     if traffic.reset { state.rx_history.clear() }
     record(mut state.rx_history, state.data.at, traffic.rx_rate)
-    state.hw = collect()
+    state.hw = collect(state.hw, std.perf.now_ns(), state.rebase)
     state.rebase = false
     sort_processes(mut state.data, state.sort)
     let usage: Option<u64> = if state.data.cpu_stale { .None } else { state.data.cpus[0].usage }
