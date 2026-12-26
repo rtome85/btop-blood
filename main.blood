@@ -2,7 +2,7 @@ namespace btop
 
 // The one input mode that owns the keyboard.
 @derive(Copy)
-pub enum Mode { Normal, Help, Picker, Filter }
+pub enum Mode { Normal, Help, Picker, Filter, Inspect }
 
 // Where the selection was: the process, its row and the first row on screen.
 @derive(Copy)
@@ -21,6 +21,8 @@ pub struct State {
     // and scroll position to return to if the edit is cancelled.
     pub query: str = "", pub edit: str = "",
     pub prior: Place = Place {},
+    // The process in the popup and its first line on screen.
+    pub detail: Option<Detail> = .None, pub scroll: u64 = 0,
     // A manually chosen interface; absent means Auto.
     pub pinned: Option<NicId> = .None,
     // The picker's highlight: `draft` is the interface on `row`, absent on the Auto row.
@@ -52,6 +54,33 @@ pub fn refresh(mut state: State) needs { std.sys.Fs, Pages, Libc } fails { std.M
     let usage: Option<u64> = if state.data.cpu_stale { .None } else { state.data.cpus[0].usage }
     record(mut state.history, state.data.at, usage)
     if state.mode is .Picker { keep_highlight(mut state) }
+    if state.mode is .Inspect { inspect(mut state) }
+}
+
+// The sampled row for a process, if it is still listed.
+pub fn row_of(procs: Vec<Process>, pid: u64, started: u64) -> Option<u64> {
+    for i in 0..procs.len() {
+        if procs[i].pid == pid && procs[i].started == started { return .Some(i) }
+    }
+    .None
+}
+
+// Reads the popup's command line and checks the process is still the one it was opened on.
+// Once it has exited the popup keeps saying so.
+pub fn inspect(mut state: State) needs { std.sys.Fs } {
+    if state.detail is .Some(found) {
+        if found.exited { return }
+        let next = Detail { pid: found.pid, started: found.started, name: found.name.clone() }
+        read_detail(mut next)
+        if row_of(state.data.procs, next.pid, next.started).is_none() { next.exited = true; next.command = .None }
+        state.detail = .Some(move next)
+    }
+}
+
+// Whether the popup was just opened and has nothing read yet.
+pub fn unread(state: State) -> bool {
+    if !(state.mode is .Inspect) { return false }
+    if state.detail is .Some(found) { !found.read } else { false }
 }
 
 priv fn wanted(pinned: Option<NicId>, auto: Option<NicId>) -> Option<NicId> {
@@ -122,6 +151,27 @@ priv fn filter_key(mut state: State, code: u32, mods: u8) {
         extend_query(mut state.edit, typed)
     }
     keep_selection(mut state)
+}
+
+// Opens the popup on the highlighted row; with no rows there is nothing to open.
+priv fn open_inspector(mut state: State) {
+    let list = matching(state.data.procs, state.query)
+    if list.is_empty() { return }
+    let row = list[std.num.min(state.rank, list.len() - 1)]
+    let p = state.data.procs[row]
+    state.detail = .Some(Detail { pid: p.pid, started: p.started, name: p.name.clone() })
+    state.scroll = 0
+    state.mode = .Inspect
+}
+
+// `scroll` is bounded by the caller, which knows the popup's size.
+priv fn inspector_key(mut state: State, ev: terminal.Event, code: u32) {
+    if code == terminal.KEY_ESCAPE || code == terminal.KEY_ENTER {
+        state.mode = .Normal
+        state.detail = .None
+    }
+    if code == terminal.KEY_DOWN || ev.types('j') { state.scroll += 1 }
+    if code == terminal.KEY_UP || ev.types('k') { state.scroll = delta(state.scroll, 1) }
 }
 
 // Pasted text is only ever filter text; its controls are dropped, never obeyed.
@@ -199,7 +249,12 @@ pub fn handle(mut state: State, ev: terminal.Event, visible_rows: u64) -> bool {
             }
             return false
         }
+        if state.mode is .Inspect {
+            if visible_rows > 0 { inspector_key(mut state, ev, code) }
+            return false
+        }
         if ev.types('q') { return true }
+        if code == terminal.KEY_ENTER && state.mode is .Normal && visible_rows > 0 { open_inspector(mut state); return false }
         if ev.types('/') && state.mode is .Normal && visible_rows > 0 { open_filter(mut state); return false }
         if ev.types('i') && state.mode is .Normal { open_picker(mut state); return false }
         if ev.types(' ') {
@@ -287,7 +342,9 @@ pub fn main() -> u8 {
                 due = now + 1_000_000_000
             }
             state.clock = wall_clock()
+            if unread(state) { inspect(mut state) }
             settle(mut state, table_rows(screen.grid.cols, screen.grid.rows))
+            bound_scroll(mut state, screen.grid.cols, screen.grid.rows)
             draw(mut screen.grid, state)
             revision += 1
             let bytes = screen.present(revision)
@@ -304,6 +361,7 @@ pub fn main() -> u8 {
                 // A paste points into the screen's input buffer.
                 if ev is .Paste { span } { paste(mut state, screen.rx.view_span(span), rows) }
                 if handle(mut state, ev, rows) { return 0 }
+                bound_scroll(mut state, screen.grid.cols, screen.grid.rows)
             }
             // Resuming takes a new baseline at once instead of at the next tick.
             if state.rebase && !state.paused { due = 0 }

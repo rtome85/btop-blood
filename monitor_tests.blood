@@ -743,3 +743,156 @@ test "a filtered selection survives resampling and the viewport counts only matc
     settle(mut state, 7)
     assert chosen(state) == 156 && state.rank == 1 && state.offset == 0
 }
+
+priv fn live(pid: u64, started: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/proc/$pid")?
+    std.sys.write_text("/proc/$pid/stat", STAT.replace("42 (", "$pid (").replace(" 500 ", " $started "))?
+}
+
+priv fn inspected() -> State {
+    let state = fixture()
+    state.data.procs[0].uid = .Some(1000)
+    state.data.procs[0].user = "me"
+    state.data.procs[0].ppid = .Some(7)
+    state.data.procs[0].threads = .Some(3)
+    state.data.procs[0].age = .Some(90061)
+    move state
+}
+
+priv fn popup(state: State) -> str {
+    let out: str = ""
+    for line in inspector_lines(state, 72) { out.push("$line\n") }
+    move out
+}
+
+test "Enter inspects the highlighted process and reads its command line" {
+    provide { std.sys.MemFs } {
+        live(42, 500)?
+        std.sys.write_text("/proc/42/cmdline", "worker\0--name\0a b\0\x1b[2J\nend\0")?
+        let state = inspected()
+        tap(mut state, terminal.KEY_ENTER)
+        assert state.mode is .Inspect && unread(state)
+        inspect(mut state)
+        assert !unread(state)
+        let out = popup(state)
+        for part in ["PID      42", "Parent   7", "Program  worker", "Owner    me (UID 1000)", "State    S", "CPU      25.0%", "Memory   16.0 KiB", "Threads  3", "Running  1d 1h 1m 1s", "worker --name a b ", "end"] {
+            assert out.contains(part)
+        }
+        assert !out.contains("\x1b")
+        let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 80, 24)
+        draw(mut screen.grid, state)
+        let grid = grid_text(screen.grid)
+        assert grid.contains("Command line") && grid.contains("Enter/Esc close")
+        tap(mut state, terminal.KEY_ENTER)
+        assert state.mode is .Normal && state.detail.is_none()
+        // Snapshots and the list never carry arguments.
+        draw(mut screen.grid, state)
+        assert !grid_text(screen.grid).contains("--name")
+    }
+}
+
+test "empty, unreadable, oversized and non-UTF-8 command lines are distinct and safe" {
+    provide { std.sys.MemFs } {
+        live(42, 500)?
+        let state = inspected()
+        tap(mut state, terminal.KEY_ENTER)
+        inspect(mut state)
+        assert popup(state).contains("Command line\nunavailable\n")
+        std.sys.write_text("/proc/42/cmdline", "")?
+        inspect(mut state)
+        assert popup(state).contains("Command line\n(none)\n")
+        std.sys.Fs.write("/proc/42/cmdline", [97, 0, 255, 0])?
+        inspect(mut state)
+        assert popup(state).contains("Command line\na ")
+        let long: str = ""
+        for _ in 0..1025 { long.push("abcdefgh") }
+        std.sys.write_text("/proc/42/cmdline", long)?
+        inspect(mut state)
+        let out = popup(state)
+        assert out.contains("[truncated at 8 KiB]")
+        // 8192 bytes in lines of 72 cells.
+        assert inspector_lines(state, 72).len() == 11 + 114 + 1
+        std.sys.write_text("/proc/42/cmdline", long[0..8192])?
+        inspect(mut state)
+        assert !popup(state).contains("truncated")
+    }
+}
+
+test "an exited or reused PID shows Process exited and is never retargeted" {
+    provide { std.sys.MemFs } {
+        live(42, 500)?
+        std.sys.write_text("/proc/42/cmdline", "old\0")?
+        let state = inspected()
+        tap(mut state, terminal.KEY_ENTER)
+        inspect(mut state)
+        live(42, 999)?
+        std.sys.write_text("/proc/42/cmdline", "replacement\0")?
+        state.data.procs = [proc_row(42, 999, "intruder", .Some(0), 0)]
+        inspect(mut state)
+        let out = popup(state)
+        assert out.contains("Process exited") && out.contains("Program  worker") && !out.contains("replacement") && !out.contains("intruder")
+        live(42, 500)?
+        inspect(mut state)
+        assert popup(state).contains("Process exited")
+    }
+}
+
+test "identity must hold both before and after the detail read" {
+    for reading in [(Option<u64>.Some(500), Option<u64>.Some(501)), (.Some(501), .Some(500)), (.None, .Some(500)), (.Some(500), .None)] {
+        let detail = Detail { pid: 42, started: 500, name: "worker" }
+        bind_detail(mut detail, reading.0, .Some("secret"), true, reading.1)
+        assert detail.read && detail.exited && detail.command.is_none() && !detail.truncated
+    }
+    let kept = Detail { pid: 42, started: 500, name: "worker" }
+    bind_detail(mut kept, .Some(500), .Some("args"), false, .Some(500))
+    assert !kept.exited && (kept.command ?? "") == "args"
+}
+
+test "opening while paused reads the command but keeps the frozen values" {
+    provide { std.sys.MemFs } {
+        live(42, 500)?
+        std.sys.write_text("/proc/42/cmdline", "frozen\0")?
+        let state = inspected()
+        state.paused = true
+        tap(mut state, terminal.KEY_ENTER)
+        inspect(mut state)
+        let out = popup(state)
+        assert out.contains("frozen") && out.contains("CPU      25.0%") && state.paused && state.history.len() == 3
+        let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+        draw(mut screen.grid, state)
+        assert grid_text(screen.grid).contains("values frozen")
+    }
+}
+
+test "popup keys scroll locally, stop at the end and leave the list alone" {
+    let state = inspected()
+    state.data.procs.push(proc_row(43, 1, "other", .Some(0), 0))
+    tap(mut state, terminal.KEY_ENTER)
+    let command: str = ""
+    for _ in 0..200 { command.push("0123456789") }
+    let detail = Detail { pid: 42, started: 500, name: "worker" }
+    bind_detail(mut detail, .Some(500), .Some(move command), false, .Some(500))
+    state.detail = .Some(move detail)
+    for _ in 0..100 {
+        tap(mut state, terminal.KEY_DOWN)
+        bound_scroll(mut state, 80, 24)
+    }
+    let last = inspector_lines(state, 72).len() - 18
+    assert state.scroll == last
+    tap(mut state, 'k')
+    assert state.scroll == last - 1 && state.rank == 0 && state.selected.is_none()
+    type_text(mut state, "qi /m?")
+    assert state.mode is .Inspect && !state.paused && state.sort == 0
+    let _ = handle(mut state, .Key { code: terminal.KEY_ESCAPE, mods: 0, kind: terminal.KEY_PRESS }, 0)
+    assert state.mode is .Inspect
+    assert handle(mut state, .Key { code: 'c', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS }, 7)
+    tap(mut state, terminal.KEY_ESCAPE)
+    assert state.mode is .Normal && state.detail.is_none()
+}
+
+test "Enter with no matching row does nothing" {
+    let state = browser()
+    state.query = "zz"
+    tap(mut state, terminal.KEY_ENTER)
+    assert state.mode is .Normal && state.detail.is_none()
+}
