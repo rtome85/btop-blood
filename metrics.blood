@@ -52,7 +52,7 @@ pub fn read_bounded(path: str, limit: u64) -> str needs { std.sys.Fs } fails { s
     read_bytes(path, limit)?.to_str()?
 }
 
-fn read_bytes(path: str, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+priv fn read_bytes(path: str, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let fd = std.sys.Fs.open(path, .Read)?
     let bytes = std.bytes.Bytes.new()
     let read: Option<()> = try {
