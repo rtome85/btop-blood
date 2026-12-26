@@ -1111,11 +1111,12 @@ test "memory and network follow the frame's columns and rows at the reference si
     let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 144, 44)
     draw(mut screen.grid, state)
     assert span(screen.grid, 4, 19, 5) == "Total" && span(screen.grid, 15, 19, 10) == "1023.9 GiB"
-    assert span(screen.grid, 4, 20, 4) == "Used" && span(screen.grid, 4, 24, 5) == "Avail" && span(screen.grid, 4, 26, 4) == "Free"
-    // The memory meter has a blank row on each side.
-    assert span(screen.grid, 4, 21, 5) == "     " && span(screen.grid, 4, 22, 1) != " " && span(screen.grid, 4, 23, 5) == "     "
+    assert span(screen.grid, 4, 20, 4) == "Used" && span(screen.grid, 4, 23, 5) == "Avail" && span(screen.grid, 4, 25, 4) == "Free"
+    // Each meter sits right under its reading, with the blank row after it.
+    assert span(screen.grid, 4, 21, 1) == "▄" && span(screen.grid, 4, 22, 5) == "     "
+    assert span(screen.grid, 30, 22, 1) == "▄" && span(screen.grid, 30, 23, 4) == "    " && span(screen.grid, 30, 25, 1) == "▄"
     assert span(screen.grid, 28, 19, 1) == "│" && span(screen.grid, 30, 19, 5) == "disks" && span(screen.grid, 30, 21, 6) == "/ root"
-    assert span(screen.grid, 30, 23, 4) == "swap" && span(screen.grid, 30, 26, 4) == "read" && span(screen.grid, 30, 27, 5) == "write"
+    assert span(screen.grid, 30, 24, 4) == "swap" && span(screen.grid, 30, 27, 4) == "read" && span(screen.grid, 30, 28, 5) == "write"
     assert !screen_text(state, 144, 44).contains("  avail")
     assert span(screen.grid, 4, 32, 6) == "4M  ──" && span(screen.grid, 5, 38, 1) == "0" && span(screen.grid, 8, 39, 4) == "-60s"
     assert span(screen.grid, 37, 32, 10) == "↓ download" && span(screen.grid, 37, 36, 1) == "↑" && span(screen.grid, 37, 37, 5) != "     "
