@@ -120,10 +120,22 @@ priv fn memory_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: 
     let disabled = if mem.swap_total is .Some(size) { size == 0 } else { false }
     let swap = if disabled { "SWAP disabled" } else { "SWAP ${amount(mem.swap_used)} / ${amount(mem.swap_total)}" }
     if h > 5 { text(mut g, x + 2, y + 4, w - 4, swap, INK) }
-    if h > 6 && !disabled { meter(mut g, x + 2, y + 5, w - 4, ratio(mem.swap_used ?? 0, mem.swap_total ?? 0), PURPLE) }
-    if h > 7 { text(mut g, x + 2, y + 6, w - 4, "free       ${amount(mem.free)}", MUTED) }
-    if h > 8 { text(mut g, x + 2, y + 7, w - 4, "cache      ${amount(mem.cache)}", MUTED) }
-    if h > 9 { text(mut g, x + 2, y + 8, w - 4, "used = total − available", MUTED) }
+    if h >= 13 {
+        if !disabled { meter(mut g, x + 2, y + 5, w - 4, ratio(mem.swap_used ?? 0, mem.swap_total ?? 0), PURPLE) }
+        text(mut g, x + 2, y + 6, w - 4, "free       ${amount(mem.free)}", MUTED)
+        text(mut g, x + 2, y + 7, w - 4, "cache      ${amount(mem.cache)}", MUTED)
+        root_rows(mut g, s, x + 2, y + 8, w - 4, 3)
+    } else if h > 6 {
+        root_rows(mut g, s, x + 2, y + 5, w - 4, h - 6)
+    }
+}
+
+// The root filesystem in up to `rows` rows: sizes, meter, then what is left.
+priv fn root_rows(mut g: terminal.Grid, s: State, x: u64, y: u64, width: u64, rows: u64) {
+    let .Some(root) = s.hw.root else { text(mut g, x, y, width, "ROOT N/A", MUTED); return }
+    text(mut g, x, y, width, "ROOT ${human(root.used)} / ${human(root.total)}", INK)
+    if rows > 1 { meter(mut g, x, y + 1, width, ratio(root.used, root.total), GOLD) }
+    if rows > 2 { text(mut g, x, y + 2, width, "available  ${human(root.available)}", MUTED) }
 }
 
 priv fn network_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h: u64) {
@@ -233,7 +245,8 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     let y = 3 + cpu_h
     let h = g.rows - y - 3
     let left = std.num.max(29, g.cols / 3)
-    let mem_h = std.num.min(10, h / 2)
+    // Memory and the root filesystem take what the network panel does not need.
+    let mem_h = if h >= 18 { std.num.min(14, h - 8) } else { h / 2 }
     memory_panel(mut g, s, 1, y, left, mem_h)
     network_panel(mut g, s, 1, y + mem_h, left, h - mem_h)
     process_panel(mut g, s, left + 2, y, g.cols - left - 3, h)

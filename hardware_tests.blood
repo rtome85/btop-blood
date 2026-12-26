@@ -1,0 +1,54 @@
+namespace btop
+
+priv fn filesystem(blocks: u64, bfree: u64, bavail: u64, frsize: u64) -> StatVfs {
+    StatVfs { blocks, bfree, bavail, frsize }
+}
+
+test "root capacity multiplies fragment counts, keeping reserved blocks apart" {
+    let .Some(root) = capacity(filesystem(1000, 400, 350, 4096)) else { assert false; return }
+    assert root.total == 4096000 && root.used == 2457600 && root.available == 1433600
+    assert ratio(root.used, root.total) == 600
+}
+
+test "impossible, empty and overflowing filesystem counts are unavailable" {
+    assert capacity(filesystem(0, 0, 0, 4096)).is_none()
+    assert capacity(filesystem(1000, 400, 350, 0)).is_none()
+    assert capacity(filesystem(1000, 1001, 350, 4096)).is_none()
+    assert capacity(filesystem(1000, 400, 1001, 4096)).is_none()
+    assert capacity(filesystem(std.u64.MAX / 2, 0, 0, 4096)).is_none()
+}
+
+test "the real root filesystem is measured through the libc boundary" {
+    provide { Libc } {
+        let .Some(root) = collect().root else { assert false; return }
+        assert root.total > 0 && root.used <= root.total && root.available <= root.total
+    }
+}
+
+priv fn rendered(state: State, cols: u16, rows: u16) -> str {
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, cols, rows)
+    draw(mut screen.grid, state)
+    let out: str = ""
+    for row in 0..screen.grid.rows {
+        for col in 0..screen.grid.cols { out.push(terminal.cell_text(screen.grid, col, row)) }
+        out.push("\n")
+    }
+    move out
+}
+
+priv fn measured() -> State {
+    let state = State {}
+    state.data = Snapshot { cpus: [Cpu {}], mem: Memory { total: 1024 } }
+    state.hw = Hardware { root: .Some(Capacity { total: 4096000, used: 2457600, available: 1433600 }) }
+    move state
+}
+
+test "root capacity shows where there is room, and N/A when it cannot be read" {
+    let state = measured()
+    let wide = rendered(state, 120, 40)
+    assert wide.contains("ROOT 2.3 MiB / 3.9 MiB") && wide.contains("available  1.3 MiB")
+    assert rendered(state, 100, 30).contains("ROOT 2.3 MiB / 3.9 MiB")
+    assert !rendered(state, 80, 24).contains("ROOT")
+    state.hw = Hardware {}
+    assert rendered(state, 120, 40).contains("ROOT N/A")
+}

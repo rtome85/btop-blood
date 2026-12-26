@@ -14,10 +14,11 @@ pub struct State {
     pub pinned: Option<NicId> = .None,
     // The picker's highlight: `draft` is the interface on `row`, absent on the Auto row.
     pub draft: Option<NicId> = .None, pub row: u64 = 0,
-    pub rebase: bool = false, pub clock: str = ""
+    pub rebase: bool = false, pub clock: str = "",
+    pub hw: Hardware = Hardware {}
 }
 
-pub fn refresh(mut state: State) needs { std.sys.Fs, Pages } fails { std.Malformed } {
+pub fn refresh(mut state: State) needs { std.sys.Fs, Pages, Libc } fails { std.Malformed } {
     let next = sample(state.data, state.rebase)?
     let traffic = follow(state.data, next, state.shown, wanted(state.pinned, next.auto), state.rebase)
     state.data = move next
@@ -26,6 +27,7 @@ pub fn refresh(mut state: State) needs { std.sys.Fs, Pages } fails { std.Malform
     state.shown = traffic.shown.clone()
     if traffic.reset { state.rx_history.clear() }
     record(mut state.rx_history, state.data.at, traffic.rx_rate)
+    state.hw = collect()
     state.rebase = false
     sort_processes(mut state.data, state.sort)
     let usage: Option<u64> = if state.data.cpu_stale { .None } else { state.data.cpus[0].usage }
@@ -116,7 +118,7 @@ pub fn handle(mut state: State, ev: terminal.Event, visible_rows: u64) -> bool {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, Pages } {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, Pages, Libc } {
         let args = std.os.args()
         if args.len() > 1 || (args.len() == 1 && args[0] != "--once" && args[0] != "--help") {
             std.sys.Stdio.eprintln("btop-blood: expected no arguments, --once, or --help")

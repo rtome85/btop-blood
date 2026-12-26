@@ -1,0 +1,29 @@
+namespace btop
+
+// Root filesystem sizes in bytes. `used` counts reserved blocks, so used + available can be
+// less than total.
+@derive(Copy)
+pub struct Capacity { pub total: u64 = 0, pub used: u64 = 0, pub available: u64 = 0 }
+
+// Everything optional about the machine, prepared for drawing. Absent means unavailable.
+pub struct Hardware { pub root: Option<Capacity> = .None }
+
+priv fn bytes(blocks: u64, size: u64) -> Option<u64> {
+    if size != 0 && blocks > std.u64.MAX / size { .None } else { .Some(blocks * size) }
+}
+
+pub fn capacity(fs: StatVfs) -> Option<Capacity> {
+    if fs.blocks == 0 || fs.frsize == 0 || fs.bfree > fs.blocks || fs.bavail > fs.blocks { return .None }
+    let .Some(total) = bytes(fs.blocks, fs.frsize) else { return .None }
+    // Neither count exceeds `blocks`, so these cannot overflow once `total` fits.
+    .Some(Capacity { total, used: (fs.blocks - fs.bfree) * fs.frsize, available: fs.bavail * fs.frsize })
+}
+
+priv fn root_capacity() -> Option<Capacity> needs { Libc } {
+    let .Some(fs) = file_system(c"/") else { return .None }
+    capacity(fs)
+}
+
+pub fn collect() -> Hardware needs { Libc } {
+    Hardware { root: root_capacity() }
+}
