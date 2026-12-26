@@ -1,6 +1,6 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–12 and Checkpoints A–D done and merged; Task 13 is next (last updated 2026-12-26).
+Status: Tasks 1–12 and Checkpoints A–D done and merged; Tasks 13–15 and Checkpoint E done, not yet merged; Task 16 is next (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -319,14 +319,14 @@ pressed, and holds the selected identity from then on. Merged into `main` in
 commit/cancel behavior and explicit no-match feedback.
 
 **Acceptance criteria:**
-- [ ] Program/PID/user matching follows the specified ASCII case behavior and 128-byte UTF-8 limit, with no regex or argument search; preview and counts are correct.
-- [ ] Enter commits, Esc restores the prior query/selection, normal Esc clears, and Backspace/Ctrl-U/paste respect character boundaries and input sanitization.
-- [ ] Command letters, spaces and `?` remain editor text; Ctrl-C is global, sampling stays live, and zero matches has no selected row or Enter action.
+- [x] Program/PID/user matching follows the specified ASCII case behavior and 128-byte UTF-8 limit, with no regex or argument search; preview and counts are correct.
+- [x] Enter commits, Esc restores the prior query/selection, normal Esc clears, and Backspace/Ctrl-U/paste respect character boundaries and input sanitization.
+- [x] Command letters, spaces and `?` remain editor text; Ctrl-C is global, sampling stays live, and zero matches has no selected row or Enter action.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` covers PB-03, UTF-8 limits, cancellation, command-letter text and the no-match path.
-- [ ] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed with an editor sequence added to the existing harness.
-- [ ] In `make run`, filter by user/PID/name, cancel an edit, commit a no-match query and clear it without triggering a normal shortcut.
+- [x] `.blood/bin/blood test monitor_tests.blood` covers PB-03, UTF-8 limits, cancellation, command-letter text and the no-match path.
+- [x] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed with an editor sequence added to the existing harness.
+- [x] In `make run`, filter by user/PID/name, cancel an edit, commit a no-match query and clear it without triggering a normal shortcut.
 
 **Dependencies:** Tasks 6, 12.
 **Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`, `tests/pty_smoke.py`.
@@ -338,14 +338,14 @@ commit/cancel behavior and explicit no-match feedback.
 identity-checked on-demand detail reads.
 
 **Acceptance criteria:**
-- [ ] Enter presents the specified fields; before/after start-time checks bind details to one identity, and exit/reuse displays Process exited without retargeting the popup.
-- [ ] Cmdline handles NULs, empty/denied/invalid input and the 8 KiB truncation limit safely; arguments are never logged, executed, persisted, read from environ or included in snapshots.
-- [ ] Popup-local scrolling/Enter/Esc and return focus work; paused numeric values remain frozen while explicit identity/text reads are allowed, and a narrow viewport clips/wraps safely.
+- [x] Enter presents the specified fields; before/after start-time checks bind details to one identity, and exit/reuse displays Process exited without retargeting the popup.
+- [x] Cmdline handles NULs, empty/denied/invalid input and the 8 KiB truncation limit safely; arguments are never logged, executed, persisted, read from environ or included in snapshots.
+- [x] Popup-local scrolling/Enter/Esc and return focus work; paused numeric values remain frozen while explicit identity/text reads are allowed, and a narrow viewport clips/wraps safely.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` covers PB-05/PB-06, identity changes around the read and paused-open behavior.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] In `make run`, inspect/scroll/close a known process, then inspect an exit fixture; no signal or priority action is offered.
+- [x] `.blood/bin/blood test monitor_tests.blood` covers PB-05/PB-06, identity changes around the read and paused-open behavior.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] In `make run`, inspect/scroll/close a known process, then inspect an exit fixture; no signal or priority action is offered.
 
 **Dependencies:** Tasks 4, 11–13.
 **Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
@@ -357,14 +357,14 @@ identity-checked on-demand detail reads.
 command rail across the process editor, picker, inspector and help.
 
 **Acceptance criteria:**
-- [ ] 1/2/3/4 focus the specified pane; normal process navigation only acts with process focus, and sort/filter/picker actions select the required focus.
-- [ ] All modes obey the spec's key table, release-event rule, Ctrl-C exit, local navigation and close/return-focus semantics without nested modals or background actions.
-- [ ] Help, footer and `--help` document actual commands/units, selected-interface behavior and scoped/unavailable sensors; flat is status text, not an inactive tree toggle.
+- [x] 1/2/3/4 focus the specified pane; normal process navigation only acts with process focus, and sort/filter/picker actions select the required focus.
+- [x] All modes obey the spec's key table, release-event rule, Ctrl-C exit, local navigation and close/return-focus semantics without nested modals or background actions.
+- [x] Help, footer and `--help` document actual commands/units, selected-interface behavior and scoped/unavailable sensors; flat is status text, not an inactive tree toggle.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` includes a mode/key transition matrix and deterministic focus restoration assertions.
-- [ ] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed with visible state checks.
-- [ ] `./btop-blood --help` and `make run` agree; inspect help in both full and minimum-size views.
+- [x] `.blood/bin/blood test monitor_tests.blood` includes a mode/key transition matrix and deterministic focus restoration assertions.
+- [x] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed with visible state checks.
+- [x] `./btop-blood --help` and `make run` agree; inspect help in both full and minimum-size views.
 
 **Dependencies:** Tasks 6, 13, 14.
 **Files likely touched:** `main.blood`, `draw.blood`, `monitor_tests.blood`, `tests/pty_smoke.py`.
@@ -372,9 +372,21 @@ command rail across the process editor, picker, inspector and help.
 
 ## Checkpoint E: Process investigation — after Tasks 13–15
 
-- [ ] Full test/check/build gate passes; filter → select → inspect → close restores the intended pane/query/selection.
-- [ ] Picker/help/editor/inspector consume their own navigation and Ctrl-C restores the terminal from each mode.
-- [ ] Present the complete interaction path for review before changing final layout geometry.
+- [x] Full test/check/build gate passes; filter → select → inspect → close restores the intended pane/query/selection.
+- [x] Picker/help/editor/inspector consume their own navigation and Ctrl-C restores the terminal from each mode.
+- [x] Present the complete interaction path for review before changing final layout geometry.
+
+Results 2026-12-26: `make test` (98 Blood tests, PTY smoke), `make check` and a
+fresh build pass. In a private tmux session on the primary machine: name and
+user filters, cancel, no-match, clear and bracketed paste behaved; the popup
+wrapped and scrolled a long command line and showed `Process exited` after its
+test process ended; filter, select, inspect and close kept the query and
+selection; help and focus were checked at 80×24 and a full size. Denied
+command lines and PID reuse were checked with fixtures only. The path is ready
+for review before Task 16 changes layout geometry.
+
+Behavior to note: `q` no longer quits from help (`?`/Esc close it), and at 80×24
+help scrolls, so the sensor source lines are below the first screen.
 
 ## Task 16: Classic+ layout
 
