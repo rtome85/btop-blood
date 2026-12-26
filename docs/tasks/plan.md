@@ -1,7 +1,7 @@
 # Implementation Plan: Classic+ V1
 
-Status: approved by the user on 2026-12-26; Tasks 1–15 merged, Tasks 16–18 done and awaiting
-Checkpoint F review (last updated 2026-12-26).
+Status: approved by the user on 2026-12-26; Tasks 1–15 merged, Tasks 16–18 done, 18A–18E (pen fidelity,
+added at the user's request) in progress (last updated 2026-12-26).
 Created 2026-12-26.
 
 Source spec: [Classic+ V1](../classic-plus/SPEC.md).
@@ -145,7 +145,8 @@ flowchart TD
   T15 --> T16
   T16 --> T17[17 History presentation]
   T17 --> T18[18 Terminal fallbacks]
-  T18 --> T19[19 Runtime regression path]
+  T18 --> T18X[18A–18E Pen fidelity]
+  T18X --> T19[19 Runtime regression path]
   T19 --> T20[20 Target validation/performance]
   T20 --> T21[21 Documentation/acceptance audit]
 ```
@@ -168,6 +169,7 @@ Detailed acceptance and verification checklists live only in `todo.md`.
 | Sensors/processes | [10](todo.md#task-10-cpu-sensors), [11](todo.md#task-11-enriched-process-rows), [12](todo.md#task-12-stable-selection) | Scoped sensors and stable, useful process rows |
 | Browser controls | [13](todo.md#task-13-filter-editor), [14](todo.md#task-14-inspection-popup), [15](todo.md#task-15-focushelp-routing) | Find/select/inspect workflow and isolated input modes |
 | Presentation | [16](todo.md#task-16-classic-layout), [17](todo.md#task-17-history-presentation), [18](todo.md#task-18-terminal-fallbacks) | Full/compact Classic+ and capability-safe rendering |
+| Pen fidelity | [18A](todo.md#task-18a-pen-colours-and-weights), [18B](todo.md#task-18b-pen-frame-rows-header-footer), [18C](todo.md#task-18c-pen-cpu-panel), [18D](todo.md#task-18d-pen-memory-and-network-panels), [18E](todo.md#task-18e-pen-process-panel) | Full profile matches the `.pen` frame in cells |
 | Final verification | [19](todo.md#task-19-runtime-regression-path), [20](todo.md#task-20-target-validationperformance), [21](todo.md#task-21-documentationacceptance-audit) | Runtime evidence, performance results, current docs and complete traceability |
 
 ## Verification commands and standing Definition of Done
