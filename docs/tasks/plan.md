@@ -1,6 +1,6 @@
 # Implementation Plan: Classic+ V1
 
-Status: approved by the user on 2026-12-26; Tasks 1–3 implemented.
+Status: approved by the user on 2026-12-26; Tasks 1–3 merged, Task 4 next (last updated 2026-12-26).
 Created 2026-12-26.
 
 Source spec: [Classic+ V1](../classic-plus/SPEC.md).
@@ -230,7 +230,7 @@ No product choice is blocking planning. Native API/ABI fit, real sensor support,
 and measured timing are explicit tasks with stop/evidence conditions. If a
 dependency or support promise needs changing, revise the spec before coding.
 
-The user approved `plan.md` and `todo.md` together on 2026-12-26. All implementation
-tasks remain unstarted; the current request records approval and commits these
-planning artifacts only. `/docs/` and `/design-previews/` remain ignored; the
+The user approved `plan.md` and `todo.md` together on 2026-12-26. Tasks 1–3 are
+merged; progress is tracked in `todo.md`. `/docs/` and `/design-previews/`
+remain ignored; the
 `docs/tasks/` files are versioned separately from those local reference artifacts.

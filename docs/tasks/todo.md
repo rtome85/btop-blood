@@ -1,6 +1,6 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–3 done; Checkpoint A awaiting review (last updated 2026-12-26).
+Status: Tasks 1–3 and Checkpoint A done and merged; Task 4 is next (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -74,13 +74,13 @@ recovery truthful end to end through the current graph and status rail.
 
 - [x] `make test`, `make check`, and `.blood/bin/blood build -o ./btop-blood` pass with existing regression concerns preserved.
 - [x] The current app has truthful CPU/memory, fixed-time CPU history, pause and failure states; `--once` remains plain text.
-- [ ] Record results and present the combined behavior for human review; resolve failures or scope changes before the next group.
+- [x] Record results and present the combined behavior for human review; resolve failures or scope changes before the next group.
 
 Results 2026-12-26: `make test` (24 Blood tests, PTY smoke), `make check` and a
 fresh build pass. In a 120×40 tmux session the clock ran through pause, resume
 showed `--` then values, the graph kept the pause gap, and 80×24 rendered.
-Stale/recovery and disabled swap were checked with fixtures only. Human review
-is pending.
+Stale/recovery and disabled swap were checked with fixtures only. Merged into
+`main` in [PR #1](https://github.com/rtome85/btop-blood/pull/1).
 
 ## Task 4: Verified platform boundary
 

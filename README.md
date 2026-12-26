@@ -4,9 +4,10 @@ A btop-inspired, read-only Linux system monitor written in Blood. Live CPU
 history and per-core meters, memory and swap, aggregate network traffic, and a
 scrollable process table, with a dark palette and rounded panels.
 
-The current executable is the initial monitor. The three Pen designs below
-are proposals for the next version; their additional controls and sensors
-are not implemented yet.
+The next version, `Classic+`, is being built in steps
+([progress](docs/tasks/todo.md)). Core measurements are done; the layout is
+still the initial one, and the additional controls and sensors shown in the
+Pen designs below are not implemented yet.
 
 ## Run
 
