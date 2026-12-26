@@ -107,7 +107,7 @@ terminal packages.
 
 ## Design proposals
 
-The editable [Pen document](btop-variants.pen) contains three directions based
+The editable [Pen document](docs/btop-variants.pen) contains three directions based
 on the btop reference. [Compare them in the PDF](design-previews/comparison.pdf).
 
 | Variant | Direction | Preview |
