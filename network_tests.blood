@@ -253,3 +253,34 @@ test "a removed manual interface stays pinned until Auto is chosen again" {
         assert (state.data.rx_rate ?? 0) > 0 && state.rx_history.len() == 1
     }
 }
+
+// `text` with every '?' replaced by a byte that cannot appear in UTF-8.
+priv fn raw(text: str) -> Vec<u8> {
+    let out = std.bytes.of_str(text)
+    for i in 0..out.len() { if out[i] == '?' { out[i] = 255 } }
+    move out
+}
+
+test "a row with a non-UTF-8 name is dropped without taking others with it" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proc/net")?
+        std.sys.Fs.write("/proc/net/dev", raw("${row("eth?", 7, 7)}${row("eth0", 1, 1)}"))?
+        // Would be read for the bad row if its name were decoded lossily.
+        device("eth\u{FFFD}", 9, "up")?
+        let .Some(nics) = read_nics() else { assert false; return }
+        assert nics.len() == 1 && nics[0].id.name == "eth0"
+        std.sys.Fs.write("/proc/net/route", raw("${route4("eth?", "0003", 1)}${route4("eth0", "0003", 100)}"))?
+        let found = routes("/proc/net/route", parse_routes4)
+        assert found.len() == 1 && found[0].name == "eth0"
+    }
+}
+
+test "the resize prompt names a key that quits in the current mode" {
+    let state = picking()
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 60, 18)
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("Press q to quit.")
+    keys(mut state, ['i'])
+    draw(mut screen.grid, state)
+    assert grid_text(screen.grid).contains("Press Ctrl-C to quit.")
+}

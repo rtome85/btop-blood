@@ -215,7 +215,9 @@ pub fn draw(mut g: terminal.Grid, s: State) {
     terminal.clear_rect(mut g, terminal.rect(0, 0, g.cols, g.rows), pen(INK))
     if g.cols < 80 || g.rows < 24 {
         text(mut g, 1, 1, delta(g.cols, 2), "btop / blood", CYAN)
-        text(mut g, 1, 3, delta(g.cols, 2), "Resize to at least 80 × 24. Press q to quit.", INK)
+        // The picker consumes q.
+        let quit = if s.mode is .Picker { "Ctrl-C" } else { "q" }
+        text(mut g, 1, 3, delta(g.cols, 2), "Resize to at least 80 × 24. Press $quit to quit.", INK)
         return
     }
     text(mut g, 3, 0, 22, "▟ btop / blood", CYAN)
