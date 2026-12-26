@@ -3,9 +3,9 @@ namespace btop
 priv fn fixture() -> State {
     let state = State { host: "test-host", model: "Test CPU" }
     state.data = Snapshot {
-        cpus: [Cpu { usage: 425 }, Cpu { usage: 320 }, Cpu { usage: 530 }],
+        cpus: [Cpu { usage: .Some(425) }, Cpu { id: .Some(0), usage: .Some(320) }, Cpu { id: .Some(1), usage: .Some(530) }],
         memory: 16 * 1024 * 1024 * 1024, available: 8 * 1024 * 1024 * 1024,
-        procs: [Process { pid: 42, name: "worker", state: "S", ticks: 150, started: 500, rss: 16384, cpu: 250 }],
+        procs: [Process { pid: 42, name: "worker", state: "S", ticks: 150, started: 500, rss: 16384, cpu: .Some(250) }],
         net_ok: true, rx_rate: 4096, tx_rate: 1024
     }
     state.history = [100, 800, 425]
@@ -22,7 +22,7 @@ priv fn grid_text(g: terminal.Grid) -> str {
 }
 
 test "CPU excludes guest time and treats iowait as idle" {
-    let cpus = parse_cpus("cpu 100 10 20 200 30 4 5 6 50 3\ncpu0 20 0 5 40 1 0 0 0\nintr 12\n")
+    let cpus = parse_cpus("cpu 100 10 20 200 30 4 5 6 50 3\ncpu0 20 0 5 40 1 0 0 0\nintr 12\n")?
     assert cpus.len() == 2
     assert cpus[0].total == 375
     assert cpus[0].idle == 230
@@ -95,25 +95,25 @@ test "sampling computes deltas, detects PID reuse and skips vanished processes" 
         std.sys.Fs.make_dir_all("/proc/43")?
         std.sys.Fs.make_dir_all("/proc/44")?
         std.sys.Fs.make_dir_all("/proc/net")?
-        std.sys.write_text("/proc/stat", "cpu 500 0 200 500 0 0 0 0\ncpu0 200 0 100 200\ncpu1 300 0 100 300\n")?
+        std.sys.write_text("/proc/stat", "cpu 500 0 200 500 0 0 0 0\ncpu0 200 0 100 200 0 0 0 0\ncpu1 300 0 100 300 0 0 0 0\n")?
         std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\nMemAvailable: 25 kB\nSwapTotal: 0 kB\n")?
         std.sys.write_text("/proc/net/dev", "eth0: 2000 0 0 0 0 0 0 0 1000\n")?
         let stat = "42 (worker) S 1 1 1 0 -1 0 0 0 0 0 120 30 0 0 20 0 1 0 500 8192 4"
         std.sys.write_text("/proc/42/stat", stat)?
         std.sys.write_text("/proc/43/stat", stat.replace("42 (", "43 ("))?
         let previous = Snapshot {
-            at: 1, cpus: [Cpu { total: 1000, idle: 400 }, Cpu {}, Cpu {}],
+            at: 1, cpus: [Cpu { total: 1000, idle: 400 }, Cpu { id: .Some(0) }, Cpu { id: .Some(1) }],
             procs: [
                 Process { pid: 42, name: "old", state: "S", ticks: 100, started: 500, rss: 0 },
                 Process { pid: 43, name: "reused", state: "S", ticks: 100, started: 1, rss: 0 }
             ]
         }
         let next = sample(previous)?
-        assert next.cpus[0].usage == 500
+        assert (next.cpus[0].usage ?? 0) == 500
         assert next.procs.len() == 2
         for p in next.procs {
             assert p.rss > 0
-            if p.pid == 42 { assert p.cpu == 500 } else { assert p.cpu == 0 }
+            if p.pid == 42 { assert (p.cpu ?? 0) == 500 } else { assert p.cpu.is_none() }
         }
         assert next.memory == 102400
         assert next.available == 25600
@@ -124,7 +124,7 @@ test "sampling computes deltas, detects PID reuse and skips vanished processes" 
 
 test "process sorting orders CPU memory and names independently" {
     let state = fixture()
-    state.data.procs.push(Process { pid: 7, name: "alpha", state: "R", ticks: 0, started: 1, rss: 65536, cpu: 100 })
+    state.data.procs.push(Process { pid: 7, name: "alpha", state: "R", ticks: 0, started: 1, rss: 65536, cpu: .Some(100) })
     sort_processes(mut state.data, 0)
     assert state.data.procs[0].pid == 42
     sort_processes(mut state.data, 1)
@@ -158,4 +158,84 @@ test "missing required CPU data fails before calculating process deltas" {
         let result: Option<Snapshot> = try sample(previous.data)
         assert result.is_none()
     }
+}
+
+
+priv fn rejects(text: str) -> bool {
+    let parsed: Option<Vec<Cpu>> = try parse_cpus(text)
+    parsed.is_none()
+}
+
+test "malformed, truncated, duplicated and overflowing CPU counters fail" {
+    let row = "cpu 1 0 0 1 0 0 0 0\n"
+    assert !rejects(row)
+    assert rejects("")
+    assert rejects("cpu 1 0 0 1 0 0 0 0")
+    assert rejects("cpu 1 0 0 1\n")
+    assert rejects("cpu 1 0 x 1 0 0 0 0\n")
+    assert rejects("cpux 1 0 0 1 0 0 0 0\n")
+    assert rejects("cpu0 1 0 0 1 0 0 0 0\n")
+    assert rejects("${row}cpu0 1 0 0 1 0 0 0 0\ncpu0 1 0 0 1 0 0 0 0\n")
+    assert rejects("cpu 18446744073709551615 1 0 1 0 0 0 0\n")
+    assert rejects("cpu 18446744073709551616 0 0 1 0 0 0 0\n")
+}
+
+test "resets and empty intervals have no CPU usage" {
+    let before = Cpu { total: 100, idle: 50 }
+    assert (cpu_usage(Cpu { total: 200, idle: 75 }, before) ?? 0) == 750
+    assert cpu_usage(before, before).is_none()
+    assert cpu_usage(Cpu { total: 90, idle: 50 }, before).is_none()
+    assert cpu_usage(Cpu { total: 200, idle: 40 }, before).is_none()
+    assert cpu_usage(Cpu { total: 110, idle: 70 }, before).is_none()
+}
+
+test "cores compare by id across reordering and hotplug" {
+    provide { std.sys.MemFs, Pages } {
+        std.sys.Fs.make_dir_all("/proc")?
+        std.sys.write_text("/proc/meminfo", "MemTotal: 100 kB\n")?
+        std.sys.write_text("/proc/stat", "cpu 100 0 0 100 0 0 0 0\ncpu2 50 0 0 50 0 0 0 0\ncpu0 50 0 0 50 0 0 0 0\n")?
+        let first = sample(Snapshot {})?
+        assert first.cpus[0].usage.is_none()
+        assert (first.cpus[1].id ?? 9) == 0 && (first.cpus[2].id ?? 9) == 2
+        std.sys.write_text("/proc/stat", "cpu 200 0 0 200 0 0 0 0\ncpu0 100 0 0 50 0 0 0 0\ncpu2 50 0 0 100 0 0 0 0\n")?
+        let second = sample(first)?
+        assert (second.cpus[0].usage ?? 0) == 500
+        assert (second.cpus[1].usage ?? 0) == 1000
+        assert (second.cpus[2].usage ?? 9) == 0
+        std.sys.write_text("/proc/stat", "cpu 300 0 0 300 0 0 0 0\ncpu0 150 0 0 100 0 0 0 0\ncpu3 900 0 0 900 0 0 0 0\n")?
+        let third = sample(second)?
+        assert third.cpus[0].usage.is_none()
+        assert (third.cpus[1].usage ?? 0) == 500
+        assert (third.cpus[2].id ?? 9) == 3 && third.cpus[2].usage.is_none()
+    }
+}
+
+test "bounded reads reject oversized files" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/value", "12345")?
+        assert read_bounded("/value", 5)? == "12345"
+        let over: Option<str> = try read_bounded("/value", 4)
+        assert over.is_none()
+        let missing: Option<str> = try read_bounded("/absent", 4)
+        assert missing.is_none()
+    }
+}
+
+test "bounded reads ignore the zero size procfs reports" {
+    provide { std.sys.Host } {
+        assert std.sys.Fs.stat("/proc/stat")?.len == 0
+        assert read_bounded("/proc/stat", 1048576)?.starts_with("cpu ")
+    }
+}
+
+test "warming CPU reads as unknown, never zero" {
+    let state = fixture()
+    state.data.cpus = [Cpu {}, Cpu { id: .Some(7) }]
+    state.data.procs[0].cpu = .None
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 120, 40)
+    draw(mut screen.grid, state)
+    let out = grid_text(screen.grid)
+    assert out.contains("TOTAL  --")
+    assert out.contains(" 7 ")
+    assert !out.contains("0.0%")
 }

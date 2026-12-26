@@ -10,7 +10,7 @@ pub fn refresh(mut state: State) needs { std.sys.Fs, Pages } fails { std.sys.IoE
     let next = sample(state.data)?
     state.data = move next
     sort_processes(mut state.data, state.sort)
-    state.history.push(state.data.cpus[0].usage)
+    if state.data.cpus[0].usage is .Some(usage) { state.history.push(usage) }
     if state.history.len() > 180 { state.history = state.history.slice(state.history.len() - 180, state.history.len()) }
 }
 

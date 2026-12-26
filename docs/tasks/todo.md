@@ -19,14 +19,14 @@ strictly parsed counters and explicit validity while still displaying it in the
 current monitor. Introduce only the bounded read/status primitives needed here.
 
 **Acceptance criteria:**
-- [ ] Aggregate/core identity survives missing or reordered `cpuN` rows; guest exclusion, iowait, reset, invalid interval, overflow and hotplug behavior meet ST-01.
-- [ ] Bounded pseudo-file reads do not depend on reported file size; malformed/truncated counters fail explicitly, with closed descriptors and a testable startup error path.
-- [ ] Existing drawing/process callers and fixtures compile against the changed representation; warming CPU reads `--`, never an invented zero.
+- [x] Aggregate/core identity survives missing or reordered `cpuN` rows; guest exclusion, iowait, reset, invalid interval, overflow and hotplug behavior meet ST-01.
+- [x] Bounded pseudo-file reads do not depend on reported file size; malformed/truncated counters fail explicitly, with closed descriptors and a testable startup error path.
+- [x] Existing drawing/process callers and fixtures compile against the changed representation; warming CPU reads `--`, never an invented zero.
 
 **Verification:**
-- [ ] `.blood/bin/blood test monitor_tests.blood` covers zero-length metadata, truncation, reordered ids and core replacement.
-- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
-- [ ] `./btop-blood --once` and `make run` show actual ids/values or the correct warmup state.
+- [x] `.blood/bin/blood test monitor_tests.blood` covers zero-length metadata, truncation, reordered ids and core replacement.
+- [x] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [x] `./btop-blood --once` and `make run` show actual ids/values or the correct warmup state.
 
 **Dependencies:** None.
 **Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.

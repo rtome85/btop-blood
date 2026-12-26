@@ -10,6 +10,11 @@ priv const GOLD: u32 = 0xf3cb78
 
 pub fn percent(tenths: u64) -> str { "${tenths / 10}.${tenths % 10}%" }
 
+pub fn reading(tenths: Option<u64>) -> str {
+    let .Some(value) = tenths else { return "--" }
+    percent(value)
+}
+
 pub fn human(bytes: u64) -> str {
     let units = ["B", "KiB", "MiB", "GiB", "TiB"]
     let value = bytes.to_f64()
@@ -63,8 +68,8 @@ priv fn cpu_panel(mut g: terminal.Grid, s: State, h: u64) {
     let usage = s.data.cpus[0].usage
     panel(mut g, 1, 2, w - 2, h, "cpu · ${delta(s.data.cpus.len(), 1)} logical", CYAN)
     text(mut g, 4, 3, split - 7, s.model, INK)
-    text(mut g, 4, 5, split - 8, "TOTAL  ${percent(usage)}", CYAN)
-    meter(mut g, 4, 6, split - 8, usage, CYAN)
+    text(mut g, 4, 5, split - 8, "TOTAL  ${reading(usage)}", CYAN)
+    meter(mut g, 4, 6, split - 8, usage ?? 0, CYAN)
     graph(mut g, 4, 7, split - 8, h - 6, s.history)
     let cores = delta(s.data.cpus.len(), 1)
     let visible = std.num.min(cores, (h - 3) * 2)
@@ -72,10 +77,10 @@ priv fn cpu_panel(mut g: terminal.Grid, s: State, h: u64) {
     for i in 0..visible {
         let x = split + (i % 2) * cw
         let y = 4 + i / 2
-        let core = s.data.cpus[i + 1].usage
-        text(mut g, x, y, 4, "${pad("$i", 2)}", MUTED)
-        meter(mut g, x + 3, y, delta(cw, 11), core, GREEN)
-        text(mut g, x + cw - 7, y, 7, pad(percent(core), 6), INK)
+        let core = s.data.cpus[i + 1]
+        text(mut g, x, y, 4, pad("${core.id ?? i}", 2), MUTED)
+        meter(mut g, x + 3, y, delta(cw, 11), core.usage ?? 0, GREEN)
+        text(mut g, x + cw - 7, y, 7, pad(reading(core.usage), 6), INK)
     }
     if visible < cores { text(mut g, split, 3, w - split - 4, "$visible of $cores cores shown", MUTED) }
 }
@@ -115,7 +120,7 @@ priv fn process_panel(mut g: terminal.Grid, s: State, x: u64, y: u64, w: u64, h:
         let row = y + 2 + i
         text(mut g, x + 2, row, 8, pad("${p.pid}", 7), MUTED)
         text(mut g, x + 11, row, command_width, p.name, if i == 0 { GREEN } else { INK })
-        text(mut g, x + w - 23, row, 21, " ${p.state} ${pad(percent(p.cpu), 7)} ${pad(human(p.rss), 9)}", INK)
+        text(mut g, x + w - 23, row, 21, " ${p.state} ${pad(reading(p.cpu), 7)} ${pad(human(p.rss), 9)}", INK)
     }
 }
 
