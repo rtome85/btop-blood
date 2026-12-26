@@ -551,19 +551,29 @@ test "selection follows its process through sorting, exit and PID reuse" {
     state.data.procs = []
     tap(mut state, 'j')
     assert state.selected.is_none() && state.rank == 0 && state.offset == 0
+    // An emptied selection goes back to following the top row.
     state.data.procs = [proc_row(8, 1, "n", .Some(0), 1), proc_row(9, 1, "o", .Some(0), 1)]
     tap(mut state, 'x')
-    assert chosen(state) == 8
+    assert state.selected.is_none() && state.rank == 0
 }
 
-test "nothing is pinned before the first CPU reading" {
+test "the highlight stays on the top row until the user moves it" {
     let state = State {}
-    state.data.procs = [proc_row(1, 1, "init", .None, 1), proc_row(2, 1, "busy", .None, 1)]
+    state.data.procs = [proc_row(1, 1, "a", .Some(900), 1), proc_row(2, 1, "b", .Some(100), 2)]
     tap(mut state, 'x')
-    assert state.selected.is_none()
-    state.data.procs = [proc_row(1, 1, "init", .Some(0), 1), proc_row(2, 1, "busy", .Some(900), 1)]
-    tap(mut state, 'x')
-    assert chosen(state) == 2
+    assert state.selected.is_none() && state.rank == 0
+    // The busiest process changes; sorting does not count as moving either.
+    state.data.procs = [proc_row(1, 1, "a", .Some(0), 1), proc_row(2, 1, "b", .Some(500), 2)]
+    tap(mut state, 'c')
+    assert pids(state) == "2 1 " && state.selected.is_none() && state.rank == 0
+    tap(mut state, 'n')
+    assert state.selected.is_none() && state.rank == 0
+
+    // Up on the top row holds that process from then on.
+    tap(mut state, 'k')
+    assert chosen(state) == 1
+    tap(mut state, 'm')
+    assert chosen(state) == 1 && state.rank == 1
 }
 
 test "the selected row is marked and the range is shown" {

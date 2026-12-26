@@ -307,9 +307,10 @@ a private tmux session the selection stayed on one process through `c`/`m`/`n`
 and paging, and moved to a neighbouring row when it exited. Sensor faults,
 discrete-GPU power and a missing `k10temp` were checked with fixtures only.
 
-Open for review: as specified, the list follows the selected identity even if the
-user never moved it, so an untouched monitor can scroll away from the top
-consumers once the first row goes idle (seen at rows 411–417 of 581).
+Changed after review on 2026-12-26: the spec's first-row selection made an
+untouched list follow that process away from the top consumers (seen at rows
+411–417 of 581). The highlight now stays on the top row until Up or Down is
+pressed, and holds the selected identity from then on.
 
 ## Task 13: Filter editor
 

@@ -10,8 +10,8 @@ pub struct State {
     pub shown: Option<NicId> = .None, pub rx_history: Vec<Point> = [],
     pub host: str = "localhost", pub model: str = "CPU", pub sort: u64 = 0,
     pub paused: bool = false, pub mode: Mode = .Normal,
-    // The selected process as `(pid, start ticks)`, its row in the sorted list and the first
-    // row on screen. Nothing is selected until the order means something.
+    // The process the user moved to as `(pid, start ticks)`, the highlighted row and the first
+    // row on screen. Until the user moves, nothing is held and the highlight stays on top.
     pub selected: Option<(u64, u64)> = .None, pub rank: u64 = 0, pub offset: u64 = 0,
     // A manually chosen interface; absent means Auto.
     pub pinned: Option<NicId> = .None,
@@ -62,20 +62,12 @@ priv fn select(mut state: State, rank: u64) {
 
 // Follows the selected process to its new row. If it is gone, takes whatever now holds its row.
 priv fn keep_selection(mut state: State) {
-    // Before any CPU reading that order is only PID order, so there is nothing worth pinning.
-    if state.selected.is_none() && state.rank == 0 && state.sort == 0 && !cpu_known(state.data) { return }
+    let .Some(key) = state.selected else { state.rank = 0; return }
     let rank = state.rank
-    if state.selected is .Some(key) {
-        for i in 0..state.data.procs.len() {
-            if state.data.procs[i].pid == key.0 && state.data.procs[i].started == key.1 { rank = i; break }
-        }
+    for i in 0..state.data.procs.len() {
+        if state.data.procs[i].pid == key.0 && state.data.procs[i].started == key.1 { rank = i; break }
     }
     select(mut state, rank)
-}
-
-priv fn cpu_known(data: Snapshot) -> bool {
-    for p in data.procs { if p.cpu.is_some() { return true } }
-    false
 }
 
 // Scrolls only as far as needed to show the selection; `visible` is zero with no table on screen.

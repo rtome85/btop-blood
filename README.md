@@ -65,9 +65,10 @@ restores terminal settings on quit and termination signals.
   the count is of processes sampled, not of tasks or threads. The user column
   (wider windows) is the effective user from `/etc/passwd`; other accounts show
   their UID and `--` means it could not be read. No NSS or network lookup.
-- The selection stays on its process, not its row: the list scrolls to keep it
-  visible as the order changes, and takes the same row if the process exits.
-  Processes without a CPU reading sort last.
+- The highlight stays on the top row until you press ↑ or ↓. From then on it
+  stays on that process, not its row: the list scrolls to keep it visible as the
+  order changes, and takes the same row if the process exits. Processes without a
+  CPU reading sort last.
 - Memory used is total minus `MemAvailable`; cache is `Cached + SReclaimable -
   Shmem` and overlaps the other figures. Values use binary units.
 - Network shows one non-loopback interface, never a sum. Auto picks the up
