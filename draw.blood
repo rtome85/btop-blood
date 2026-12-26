@@ -375,16 +375,22 @@ priv fn cpu_plot(mut g: terminal.Grid, s: State, full: bool, x: u64, y: u64, wid
 
 // Download only; upload is a number. The full profile adds the scale and the time span.
 priv fn rx_plot(mut g: terminal.Grid, s: State, full: bool, x: u64, y: u64, width: u64, height: u64) {
-    let left: u64 = if full { 7 } else { 0 }
+    let left: u64 = if full { 4 } else { 0 }
     let rows: u64 = if full { height - 1 } else { height }
     if width < left + 8 { return }
     let columns = bucket(s.rx_history, width - left)
     let ceiling = rx_ceiling(columns)
+    if full {
+        for i in left..width {
+            text(mut g, x + i, y, 1, "─", GRID)
+            text(mut g, x + i, y + rows / 2, 1, "─", GRID)
+        }
+    }
     graph(mut g, x + left, y, rows, columns, ceiling, RED, RED_FILL)
     if unmeasured(columns) { text(mut g, x + left, y + rows - 1, width - left, "warming up", MUTED) }
     if full {
-        text(mut g, x, y, 6, "${compact(ceiling)}/s", MUTED)
-        text(mut g, x, y + rows - 1, 6, "     0", MUTED)
+        text(mut g, x, y, 4, compact(ceiling), MUTED)
+        text(mut g, x + 1, y + rows - 1, 1, "0", MUTED)
         time_axis(mut g, x + left, y + rows, width - left)
         if width - left >= 18 { text(mut g, x + left + (width - left) / 2 - 1, y + rows, 2, "RX", RED) }
     }
@@ -506,47 +512,62 @@ priv fn root_traffic(io: RootIo, width: u64) -> str {
     if width_of(named) <= width { move named } else { move rates }
 }
 
-// Memory on the left of a divider, the root filesystem, swap and root traffic on the right.
-// Capacity and traffic fail independently.
+// `used/total` opened up around its slash where there is room for that.
+priv fn airy(value: str, width: u64) -> str {
+    if value == "N/A" { return value.clone() }
+    let wide = value.replace("/", " / ")
+    if width_of(wide) <= width { move wide } else { value.clone() }
+}
+
+// Memory on the left of a divider, the root filesystem, swap and root traffic on the right,
+// opened up as in the reference frame when the panel is tall enough. Capacity and traffic fail
+// independently.
 priv fn memory_full(mut g: terminal.Grid, s: State, box: Area) {
     let mem = s.data.mem
     let x = box.x + 2
-    let y = box.y + 1
+    let top = box.y + 1
     let inner = box.w - 4
     let half = std.num.clamp(inner * 2 / 5, 18, 24)
-    let right_x = x + half + 3
-    let right_w = box.x + box.w - 2 - right_x
-    for row in 0..box.h - 2 { text(mut g, x + half + 1, y + row, 1, "│", RULE) }
+    let wide = inner >= 50
+    let right_x = x + half + if wide { 5 } else { 3 }
+    let right_w = box.x + box.w - if wide { 3 } else { 2 } - right_x
+    let spaced = box.h - 2 >= 10
+    let left: [u64; 6] = if spaced { [1, 2, 4, 5, 7, 8] } else { [0, 1, 2, 3, 4, 5] }
+    let disk: [u64; 7] = if spaced { [1, 3, 4, 5, 6, 8, 9] } else { [0, 1, 2, 3, 4, 5, 6] }
+    let first: u64 = if spaced { 1 } else { 0 }
+    let past: u64 = if spaced { 10 } else { box.h - 2 }
+    for row in first..past { text(mut g, right_x - 2, top + row, 1, "│", RULE) }
 
-    text(mut g, x, y, 7, "Total", MUTED)
-    bold(mut g, x + 8, y, delta(half, 8), human(mem.total), INK)
-    text(mut g, x, y + 1, 7, "Used", MUTED)
-    bold(mut g, x + 8, y + 1, delta(half, 8), amount(mem.used), GREEN)
-    meter(mut g, x, y + 2, half, ratio(mem.used ?? 0, mem.total), GREEN)
-    field(mut g, x, y + 3, half, "Avail", amount(mem.available), INK)
-    field(mut g, x, y + 4, half, "Cache", amount(mem.cache), MUTED)
-    field(mut g, x, y + 5, half, "Free", amount(mem.free), MUTED)
+    let value_at: u64 = if half >= 20 { 11 } else { 8 }
+    text(mut g, x, top + left[0], 7, "Total", MUTED)
+    bold(mut g, x + value_at, top + left[0], half - value_at, human(mem.total), INK)
+    text(mut g, x, top + left[1], 7, "Used", MUTED)
+    bold(mut g, x + value_at, top + left[1], half - value_at, amount(mem.used), GREEN)
+    meter(mut g, x, top + left[2], half, ratio(mem.used ?? 0, mem.total), GREEN)
+    field(mut g, x, top + left[3], half, "Avail", amount(mem.available), INK)
+    field(mut g, x, top + left[4], half, "Cache", amount(mem.cache), MUTED)
+    field(mut g, x, top + left[5], half, "Free", amount(mem.free), MUTED)
 
     let io = s.hw.io
     let device = if io.device == "" { "" } else { " · ${terminal.sanitize_visible(io.device)}" }
-    bold(mut g, right_x, y, right_w, "disks$device", GREEN)
-    text(mut g, right_x, y + 1, 6, "/ root", MUTED)
-    text(mut g, right_x + 7, y + 1, right_w - 7, root_pair(s.hw.root, right_w - 7), INK)
+    bold(mut g, right_x, top + disk[0], right_w, "disks$device", GREEN)
+    let at: u64 = if right_w >= 24 { 9 } else { 7 }
+    text(mut g, right_x, top + disk[1], 6, "/ root", MUTED)
+    text(mut g, right_x + at, top + disk[1], right_w - at, airy(root_pair(s.hw.root, right_w - at), right_w - at), INK)
     if s.hw.root is .Some(root) {
-        meter(mut g, right_x, y + 2, right_w, ratio(root.used, root.total), GREEN)
-        field(mut g, right_x, y + 3, right_w, "  avail", short(root.available), MUTED)
+        meter(mut g, right_x, top + disk[2], right_w, ratio(root.used, root.total), GREEN)
     }
-    text(mut g, right_x, y + 4, 6, "swap", MUTED)
-    text(mut g, right_x + 7, y + 4, right_w - 7, swap_pair(mem, right_w - 7), INK)
+    text(mut g, right_x, top + disk[3], 6, "swap", MUTED)
+    text(mut g, right_x + at, top + disk[3], right_w - at, airy(swap_pair(mem, right_w - at), right_w - at), INK)
     if !swap_disabled(mem) {
-        meter(mut g, right_x, y + 5, right_w, ratio(mem.swap_used ?? 0, mem.swap_total ?? 0), PURPLE)
+        meter(mut g, right_x, top + disk[4], right_w, ratio(mem.swap_used ?? 0, mem.swap_total ?? 0), PURPLE)
     }
     if io.device == "" || io.reason != "" {
-        text(mut g, right_x, y + 6, right_w, "I/O N/A", MUTED)
-        text(mut g, right_x, y + 7, right_w, io.reason, MUTED)
+        text(mut g, right_x, top + disk[5], right_w, "I/O N/A", MUTED)
+        text(mut g, right_x, top + disk[6], right_w, io.reason, MUTED)
     } else {
-        field(mut g, right_x, y + 6, right_w, "read", speed(io.read_rate), MUTED)
-        field(mut g, right_x, y + 7, right_w, "write", speed(io.write_rate), MUTED)
+        field(mut g, right_x, top + disk[5], right_w, "read", speed(io.read_rate), MUTED)
+        field(mut g, right_x, top + disk[6], right_w, "write", speed(io.write_rate), MUTED)
     }
 }
 
@@ -574,8 +595,10 @@ priv fn memory_panel(mut g: terminal.Grid, s: State, at: Layout) {
     if at.full { memory_full(mut g, s, box) } else { memory_compact(mut g, s, box) }
 }
 
-// Width of the network readouts; the RX plot has what is left of the panel.
+// Width of the network readouts in the compact and full profiles; the RX plot has what is left
+// of the panel.
 priv const NET_VALUES: u64 = 16
+priv const NET_WIDE: u64 = 20
 
 priv fn network_panel(mut g: terminal.Grid, s: State, at: Layout) {
     let box = at.net
@@ -593,22 +616,37 @@ priv fn network_panel(mut g: terminal.Grid, s: State, at: Layout) {
         return
     }
     let nic = s.data.nics[index]
-    rx_plot(mut g, s, at.full, x, y, delta(inner, NET_VALUES + 1), rows)
-    let vx = x + delta(inner, NET_VALUES)
     let down = "↓ ${speed(s.data.rx_rate)}"
     let up = "↑ ${speed(s.data.tx_rate)}"
-    if at.full && rows >= 6 {
-        text(mut g, vx, y, NET_VALUES, "↓ download", MUTED)
-        bold(mut g, vx, y + 1, NET_VALUES, speed(s.data.rx_rate), RED)
-        text(mut g, vx, y + 2, NET_VALUES, "${human(nic.rx)} total", MUTED)
-        text(mut g, vx, y + 4, NET_VALUES, up, TEAL)
-        text(mut g, vx, y + 5, NET_VALUES, "${human(nic.tx)} total", MUTED)
-    } else if at.full {
-        bold(mut g, vx, y, NET_VALUES, down, RED)
-        text(mut g, vx, y + 1, NET_VALUES, "${human(nic.rx)} total", MUTED)
-        bold(mut g, vx, y + 2, NET_VALUES, up, TEAL)
-        text(mut g, vx, y + 3, NET_VALUES, "${human(nic.tx)} total", MUTED)
+    let rx_total = "${human(nic.rx)} total"
+    let tx_total = "${human(nic.tx)} total"
+    if at.full {
+        // A tall panel leaves a row above the plot and spaces the readouts as the frame does.
+        let spaced = rows >= 9
+        let top = if spaced { y + 1 } else { y }
+        let vx = box.x + box.w - NET_WIDE - 2
+        rx_plot(mut g, s, true, x, top, vx - 3 - x, if spaced { 8 } else { rows })
+        if spaced {
+            text(mut g, vx, top, NET_WIDE, "↓ download", MUTED)
+            bold(mut g, vx, top + 2, NET_WIDE, speed(s.data.rx_rate), RED)
+            text(mut g, vx, top + 3, NET_WIDE, rx_total, MUTED)
+            text(mut g, vx, top + 5, NET_WIDE, up, TEAL)
+            text(mut g, vx, top + 6, NET_WIDE, tx_total, MUTED)
+        } else if rows >= 6 {
+            text(mut g, vx, y, NET_WIDE, "↓ download", MUTED)
+            bold(mut g, vx, y + 1, NET_WIDE, speed(s.data.rx_rate), RED)
+            text(mut g, vx, y + 2, NET_WIDE, rx_total, MUTED)
+            text(mut g, vx, y + 4, NET_WIDE, up, TEAL)
+            text(mut g, vx, y + 5, NET_WIDE, tx_total, MUTED)
+        } else {
+            bold(mut g, vx, y, NET_WIDE, down, RED)
+            text(mut g, vx, y + 1, NET_WIDE, rx_total, MUTED)
+            text(mut g, vx, y + 2, NET_WIDE, up, TEAL)
+            text(mut g, vx, y + 3, NET_WIDE, tx_total, MUTED)
+        }
     } else {
+        rx_plot(mut g, s, false, x, y, delta(inner, NET_VALUES + 1), rows)
+        let vx = x + delta(inner, NET_VALUES)
         bold(mut g, vx, y, NET_VALUES, down, RED)
         bold(mut g, vx, y + 1, NET_VALUES, up, TEAL)
     }

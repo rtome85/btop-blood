@@ -304,7 +304,7 @@ test "memory panel shows disabled swap and unknowns, and fits the minimum size" 
     state.data.mem = Memory { total: 1024 }
     draw(mut screen.grid, state)
     let unknown = grid_text(screen.grid)
-    assert unknown.contains("Total   1.0 KiB") && unknown.contains("Used    --") && unknown.contains("swap   --/--") && unknown.contains("Avail   --")
+    assert unknown.contains("Total   1.0 KiB") && unknown.contains("Used    --") && unknown.contains("swap   -- / --") && unknown.contains("Avail   --")
     screen.fit(80, 24)
     draw(mut screen.grid, state)
     let small = grid_text(screen.grid)
@@ -1095,13 +1095,27 @@ test "numbers keep their last digit and unit at every reference size" {
         for line in out.lines() { assert line.ends_with("  ") }
     }
     let full = screen_text(state, 144, 44)
-    for part in ["1023.9 GiB", "1023.9G/1023.9G", "1023.9 GiB/s", "load  123.45  123.45  123.45", "16 logical cores", "C15 ", "disks · nvme0n1p2", "1023.0 KiB/s", "User", "a-long-use"] {
+    for part in ["1023.9 GiB", "1023.9G / 1023.9G", "1023.9 GiB/s", "load  123.45  123.45  123.45", "16 logical cores", "C15 ", "disks · nvme0n1p2", "1023.0 KiB/s", "User", "a-long-use"] {
         assert full.contains(part)
     }
     let small = screen_text(state, 80, 24)
     assert small.contains("showing 8 of 16") && small.contains("RAM 1023.9 GiB / 1023.9 GiB")
     assert small.contains("load 123.45 123.45 123.45") && !small.contains("User")
     assert small.contains("rows 1-6") && small.contains("4000005") && !small.contains("4000006")
+}
+
+test "memory and network follow the frame's columns and rows at the reference size" {
+    let state = crowded()
+    state.rx_history = [Point { at: 1000000000, value: .Some(3145728) }]
+    let screen = terminal.Screen.from_caps(terminal.caps_for("xterm", "", .None, .None), .Dark, 144, 44)
+    draw(mut screen.grid, state)
+    assert span(screen.grid, 4, 19, 5) == "Total" && span(screen.grid, 15, 19, 10) == "1023.9 GiB"
+    assert span(screen.grid, 4, 20, 4) == "Used" && span(screen.grid, 4, 23, 5) == "Avail" && span(screen.grid, 4, 26, 4) == "Free"
+    assert span(screen.grid, 28, 19, 1) == "│" && span(screen.grid, 30, 19, 5) == "disks" && span(screen.grid, 30, 21, 6) == "/ root"
+    assert span(screen.grid, 30, 23, 4) == "swap" && span(screen.grid, 30, 26, 4) == "read" && span(screen.grid, 30, 27, 5) == "write"
+    assert !screen_text(state, 144, 44).contains("  avail")
+    assert span(screen.grid, 4, 32, 6) == "4M  ──" && span(screen.grid, 5, 38, 1) == "0" && span(screen.grid, 8, 39, 4) == "-60s"
+    assert span(screen.grid, 37, 32, 10) == "↓ download" && span(screen.grid, 37, 37, 1) == "↑" && span(screen.grid, 37, 38, 5) != "     "
 }
 
 test "the RX ceiling is a power of two holding every visible rate, from 1 KiB/s" {
@@ -1146,12 +1160,12 @@ test "both traces are scaled and dated in the full profile only" {
     let state = fixture()
     state.rx_history = [Point { at: 1000000000, value: .Some(3145728) }]
     let full = screen_text(state, 144, 44)
-    assert full.contains("100%") && full.contains("4M/s") && full.contains("-60s") && full.contains("RX") && full.contains("now")
+    assert full.contains("100%") && full.contains("│ 4M  ──") && full.contains("-60s") && full.contains("RX") && full.contains("now")
     let compact_view = screen_text(state, 80, 24)
     assert !compact_view.contains("-60s") && !compact_view.contains("100%") && compact_view.contains("↓ 4.0 KiB/s")
     state.rx_history = [Point { at: 1000000000, value: .Some(0) }]
     let idle = screen_text(state, 144, 44)
-    assert idle.contains("1K/s") && !idle.contains("warming up")
+    assert idle.contains("│ 1K  ──") && !idle.contains("warming up")
 }
 
 test "warming up, stale, paused and missing readings look different" {

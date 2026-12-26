@@ -46,7 +46,7 @@ priv fn measured() -> State {
 test "root capacity shows where there is room, and N/A when it cannot be read" {
     let state = measured()
     let wide = rendered(state, 120, 40)
-    assert wide.contains("/ root 2.3M/3.9M") && wide.contains("avail 1.3M")
+    assert wide.contains("/ root 2.3M / 3.9M") && !wide.contains("avail 1.3M")
     assert rendered(state, 100, 30).contains("root 2.3M/3.9M")
     assert !rendered(state, 80, 24).contains("root")
     state.hw = Hardware {}
