@@ -309,7 +309,7 @@ pub fn main() -> u8 {
         if args.len() == 1 && args[0] == "--help" {
             for line in [
                 "btop-blood [--once | --help]",
-                "q / Ctrl-C quit · space pause · 1/2/3/4 focus cpu/memory/network/processes",
+                "q quit (Ctrl-C anywhere) · space pause · 1-4 focus cpu/mem/net/processes",
                 "/ filter by name, PID or user · c/m/n sort by CPU/memory/name",
                 "j/k or arrows select · Enter inspect · i interface · ? help · Esc clear or close",
                 "Sizes and rates are binary (1 KiB = 1024 B); process CPU 100% is one core.",

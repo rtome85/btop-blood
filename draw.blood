@@ -455,7 +455,7 @@ priv const HELP_WIDTH: u64 = 62
 
 pub fn help_lines(s: State) -> Vec<str> {
     let lines: Vec<str> = [
-        "q / Ctrl-C    Quit and restore the terminal", "space         Pause / resume sampling",
+        "q / Ctrl-C    Quit; q only when nothing is open", "space         Pause / resume sampling",
         "1 2 3 4       Focus cpu / memory / network / processes", "↑↓ / j k      Select a process (process focus)",
         "Enter         Inspect the selected process", "/             Filter by name, PID or user",
         "c / m / n     Sort by CPU / memory / name", "i             Choose the network interface",
