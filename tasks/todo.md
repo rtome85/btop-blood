@@ -1,0 +1,498 @@
+# Classic+ V1 — Implementation Tasks
+
+Status: approved by the user on 2026-12-26; all tasks unstarted.
+Read with [the plan](plan.md).
+Source: [Classic+ spec](../docs/classic-plus/SPEC.md) and its four module specs.
+Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
+
+This is the sole execution checklist. Check a task only after its acceptance,
+verification and the plan's standing Definition of Done pass. Use the external
+cache environment from `plan.md` when running commands in this workspace.
+All commands below are run from the repository root; new test targets become
+available in the task that creates them. File counts cover the planned change,
+not routine checklist updates. No implementation is part of this planning turn.
+
+## Task 1: CPU sample integrity
+
+**Description:** Upgrade the existing CPU sample path to carry actual core ids,
+strictly parsed counters and explicit validity while still displaying it in the
+current monitor. Introduce only the bounded read/status primitives needed here.
+
+**Acceptance criteria:**
+- [ ] Aggregate/core identity survives missing or reordered `cpuN` rows; guest exclusion, iowait, reset, invalid interval, overflow and hotplug behavior meet ST-01.
+- [ ] Bounded pseudo-file reads do not depend on reported file size; malformed/truncated counters fail explicitly, with closed descriptors and a testable startup error path.
+- [ ] Existing drawing/process callers and fixtures compile against the changed representation; warming CPU reads `--`, never an invented zero.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` covers zero-length metadata, truncation, reordered ids and core replacement.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] `./btop-blood --once` and `make run` show actual ids/values or the correct warmup state.
+
+**Dependencies:** None.
+**Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
+**Estimated scope:** Medium, 4 files. **Spec:** ST-01; foundational ST-06.
+
+## Task 2: Memory readouts
+
+**Description:** Prepare numeric memory/cache/free/swap/load values and make them
+visible in the existing panels without waiting for the final Classic+ layout.
+
+**Acceptance criteria:**
+- [ ] The ST-02 fixture computes used/cache correctly; optional missing fields, invalid totals and disabled swap are distinguishable.
+- [ ] Snapshot values retain byte units and three numeric load averages; optional metadata/label errors cannot invalidate unrelated measurements.
+- [ ] Available panel space displays the new readouts without overwriting borders; small windows omit secondary values safely.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` covers the specified memory arithmetic, malformed fields, overflow and missing inputs.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] `./btop-blood --once` shows consistent RAM/swap/load values; inspect disabled-swap rendering with a fixture.
+
+**Dependencies:** Task 1.
+**Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
+**Estimated scope:** Medium, 4 files. **Spec:** ST-02, ST-06.
+
+## Task 3: Sampling lifecycle
+
+**Description:** Make CPU history use real elapsed time and make pause/failure/
+recovery truthful end to end through the current graph and status rail.
+
+**Acceptance criteria:**
+- [ ] Timestamped CPU history retains ≤180 entries, buckets the latest 60 elapsed seconds by maximum, and preserves startup/invalid gaps rather than zero filling (ST-05).
+- [ ] Pause freezes periodic collection/history while clock/input/resize remain responsive; resume resets baselines and produces explicit warmup.
+- [ ] Required startup failure exits clearly; transient required-group failure retains a marked stale value and gap, retries/recoveries reset affected deltas, and optional failures do not quit (ST-06).
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` tests irregular timestamps, narrow/wide buckets, gaps, no append on redraw, and failed-read recovery.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] In `make run`, pause/resume and resize around a tick; verify the clock continues and rates do not average the pause.
+
+**Dependencies:** Tasks 1, 2.
+**Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
+**Estimated scope:** Medium, 4 files. **Spec:** ST-05, ST-06; initial UI-03.
+
+## Checkpoint A: Core measurements — after Tasks 1–3
+
+- [ ] `make test`, `make check`, and `.blood/bin/blood build -o ./btop-blood` pass with existing regression concerns preserved.
+- [ ] The current app has truthful CPU/memory, fixed-time CPU history, pause and failure states; `--once` remains plain text.
+- [ ] Record results and present the combined behavior for human review; resolve failures or scope changes before the next group.
+
+## Task 4: Verified platform boundary
+
+**Description:** Establish the small libc boundary for filesystem statistics and
+process clock calibration before application features depend on it. This is a
+bounded prerequisite, not a platform abstraction rewrite.
+
+**Acceptance criteria:**
+- [ ] A temporary C probe built against target system headers verifies `statvfs` size/alignment/field offsets and `_SC_CLK_TCK`; reproducible commands/results are recorded before native calls are trusted.
+- [ ] `platform.blood` uses the documented Blood C ABI and exact allowed symbols; tests check raw/conversion behavior, actual clock calibration and failure handling without guessing layout or 100 Hz.
+- [ ] `platform_tests.blood` and build prerequisites are wired in; no dependency/CLI/terminal ownership change or production C probe is introduced, and the old app still builds.
+
+**Verification:**
+- [ ] `.blood/bin/blood test platform_tests.blood` passes against probe/header evidence; a mismatch stops consumers instead of bypassing checks.
+- [ ] `make check` and `.blood/bin/blood build -o ./btop-blood` succeed.
+- [ ] Record the exact temporary probe build/run command and target ABI in `docs/classic-plus/validation.md`; no privilege escalation is needed.
+
+**Dependencies:** Task 3 (stable numeric/validity contracts).
+**Files likely touched:** `platform.blood`, `platform_tests.blood`, `package.blood`, `Makefile`, `docs/classic-plus/validation.md`.
+**Estimated scope:** Medium, 5 files. **Spec:** HW-04, PB-01; native-boundary prerequisite.
+
+## Task 5: Active-interface telemetry
+
+**Description:** Replace summed network counters with a visible Auto-selected
+interface and an independent selected-RX timeline, using the existing panel.
+
+**Acceptance criteria:**
+- [ ] Independent NIC records and elapsed-time rates pass ST-03, including the 3072-byte/1.5-second example, first observation and reset cases.
+- [ ] Auto selects eligible IPv4/IPv6 defaults or the deterministic up-interface fallback, with explicit no-interface state and validated route records (ST-04).
+- [ ] The panel labels the actual identity/rates/totals; Auto changes reset RX history/baselines, histories remain bounded and no aggregate fallback occurs.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` covers two NICs, route ties/down links, IPv6-only fallback, identity replacement and gaps.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] `./btop-blood --once` shows one real interface or a clear unavailable state, never an unlabeled aggregate.
+
+**Dependencies:** Task 3.
+**Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
+**Estimated scope:** Medium, 4 files. **Spec:** ST-03, ST-04, ST-05.
+
+## Task 6: Interface picker
+
+**Description:** Add the first explicit modal input path: `i` opens an interface
+picker, applies a manual pin or restores Auto, and returns to a usable monitor.
+
+**Acceptance criteria:**
+- [ ] Auto/current identity/link states are visible; Up/Down navigates, Enter applies, and Esc cancels without changing the prior choice.
+- [ ] Manual removal remains pinned/unavailable, returning to Auto re-evaluates, and a changing/empty candidate list keeps a safe draft highlight; history resets only when required.
+- [ ] Modal-first routing prevents background commands/navigation; Ctrl-C remains global and the footer explains how to close the picker.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` exercises apply/cancel, removal, empty lists and background-key isolation.
+- [ ] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed.
+- [ ] In `make run`, open `i`, choose a real candidate, cancel a later change, and restore Auto without changing network settings.
+
+**Dependencies:** Task 5.
+**Files likely touched:** `main.blood`, `draw.blood`, `monitor_tests.blood`, `tests/pty_smoke.py`.
+**Estimated scope:** Medium, 4 files. **Spec:** ST-04; picker part of UI-04/UI-06.
+
+## Checkpoint B: Native boundary and network — after Tasks 4–6
+
+- [ ] Full test/check/build gate passes; ABI evidence is available and no native-layout uncertainty is hidden.
+- [ ] Auto → manual → cancel → removed-interface fixture → Auto works, preserving source identity and honest history.
+- [ ] Record results and present the combined behavior for review; do not make unsupported ABI or route assumptions to proceed.
+
+## Task 7: Root capacity
+
+**Description:** Use the verified native boundary to add root filesystem capacity
+to the existing memory panel. Introduce the small hardware collector file and
+its independent tests when this visible measurement needs them.
+
+**Acceptance criteria:**
+- [ ] Root total/used/available and meter match HW-04, with checked products, valid counts and independent unavailable behavior.
+- [ ] Prepared hardware values feed `main.blood` and `draw.blood`; painting performs no source reads, and filesystem failure cannot stop core monitoring.
+- [ ] Hardware tests and source prerequisites are wired in; capacity appears in full/current space and is safely condensed or omitted at minimum size.
+
+**Verification:**
+- [ ] `.blood/bin/blood test hardware_tests.blood` covers the fragment fixture, permission failure, zero total and overflow.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds and rebuilds after changing the new production source.
+- [ ] `./btop-blood --once` shows root used/total consistent with a normal-user filesystem-stat reading; do not compare incompatible percentage formulas blindly.
+
+**Dependencies:** Tasks 4, 6 (Checkpoint B).
+**Files likely touched:** `hardware.blood`, `hardware_tests.blood`, `main.blood`, `draw.blood`, `Makefile`.
+**Estimated scope:** Medium, 5 files. **Spec:** HW-04.
+
+## Task 8: Root device I/O
+
+**Description:** Attribute root filesystem traffic to its actual logical block
+source and show rates beside root capacity, retaining N/A for ambiguous sources.
+
+**Acceptance criteria:**
+- [ ] Mountinfo parsing handles optional fields, escapes and visible root selection; supported single-device btrfs resolves its block source rather than guessing by label.
+- [ ] One attributed device supplies rates in 512-byte-sector units over actual elapsed time; reset/source replacement warms up again and parent/child devices are never summed.
+- [ ] Overlay/tmpfs/network/ambiguous multi-device roots preserve capacity and explicitly mark root I/O unavailable, with the device/reason exposed appropriately.
+
+**Verification:**
+- [ ] `.blood/bin/blood test hardware_tests.blood` covers root mapping, partition/mapper pairs, btrfs, ambiguity and HW-05's 2048-sector example.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] In `make run`, compare the labelled root source to readable mount/block metadata; lack of attribution is recorded, not replaced with machine-wide I/O.
+
+**Dependencies:** Task 7.
+**Files likely touched:** `hardware.blood`, `hardware_tests.blood`, `main.blood`, `draw.blood`.
+**Estimated scope:** Medium, 4 files. **Spec:** HW-05.
+
+## Task 9: AMD GPU strip
+
+**Description:** Discover one AMDGPU device by identity and add real utilization,
+reported VRAM and temperature to the existing CPU area.
+
+**Acceptance criteria:**
+- [ ] Boot-VGA/canonical-PCI selection, card1/nonzero-hwmon discovery, re-enumeration and source disappearance meet HW-01 without hardcoded model/path ids.
+- [ ] Busy, VRAM and temperature validate independently; true zero busy remains 0%, absent/invalid/denied fields are N/A and no GTT/controller-activity substitution occurs.
+- [ ] Cached discovery observes the specified slow cadence and bounded reads; a missing/non-AMD GPU leaves the rest of the app usable and clearly labelled.
+
+**Verification:**
+- [ ] `.blood/bin/blood test hardware_tests.blood` covers HW-01/HW-03 plus multiple cards, independent source failures and rediscovery timing.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] `./btop-blood --once` and `make run` show the discovered device or explicit N/A; verify readable source values without vendor tools/root.
+
+**Dependencies:** Task 7; execute after Task 8 in the default order.
+**Files likely touched:** `hardware.blood`, `hardware_tests.blood`, `main.blood`, `draw.blood`.
+**Estimated scope:** Medium, 4 files. **Spec:** HW-01, HW-03; partial HW-02/HW-06.
+
+## Checkpoint C: Root and GPU measurements — after Tasks 7–9
+
+- [ ] `make test`, `make check`, and a fresh build pass on fixtures without requiring a physical AMD card.
+- [ ] The current screen presents root capacity/I/O and GPU data with truthful identity, units and optional-data failures.
+- [ ] Record available host readings and the unsupported-root/no-GPU cases for review before adding more source classes.
+
+## Task 10: CPU sensors
+
+**Description:** Add the approved AMD CPU frequency/temperature and scoped power
+readouts using the same discovered hardware data path.
+
+**Acceptance criteria:**
+- [ ] Online per-CPU frequency uses the specified preferred/fallback sources, one contribution per CPU, correct unit conversion and estimated/coverage metadata.
+- [ ] k10temp discovery preserves Tdie/Tctl labels; AMD APU power is labelled SoC, and absent CPU-only watts remain N/A rather than inferred or double-counted.
+- [ ] Bad/oversized/faulted/unreadable scalar data cannot produce valid zero or pollute another sensor; readout space and short reasons remain safe.
+
+**Verification:**
+- [ ] `.blood/bin/blood test hardware_tests.blood` covers HW-02's conversions, source preference, partial coverage and sensor-fault cases.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] Review `make run` on the normal-user AMD machine and record the precise labels and missing fields for later HW-06 validation.
+
+**Dependencies:** Task 9 (shared discovery identity contract).
+**Files likely touched:** `hardware.blood`, `hardware_tests.blood`, `main.blood`, `draw.blood`.
+**Estimated scope:** Medium, 4 files. **Spec:** HW-02; partial HW-06.
+
+## Task 11: Enriched process rows
+
+**Description:** Supply the process data needed by Classic+ while keeping rows
+useful when optional UID/status data is unavailable.
+
+**Acceptance criteria:**
+- [ ] Validated `(pid,start_ticks)` rows include optional effective UID/user, PPID, threads and correctly calibrated lifetime; local passwd fallback is numeric and never invokes network/NSS lookup.
+- [ ] Process CPU uses verified aggregate delta/online population, multiplies before rounding, allows >100%, and becomes warming on PID reuse, hotplug or invalid intervals; RSS uses the real page size.
+- [ ] The current table displays User where space permits and distinguishes unknown values; row counts mean sampled processes, and read/exit races cannot stop the monitor.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` covers PB-01, non-100 Hz lifetime, hostile/truncated stat/status, negative RSS, missing users and disappeared processes.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] `./btop-blood --once` shows consistent CPU/RSS/user semantics without command arguments or invented identities.
+
+**Dependencies:** Tasks 1–4, 6; execute after Task 10 in the default order.
+**Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
+**Estimated scope:** Medium, 4 files. **Spec:** PB-01; process-count part of UI-01.
+
+## Task 12: Stable selection
+
+**Description:** Replace scroll-only state with an actual selected process and
+viewport that stays attached to its identity across live reordering.
+
+**Acceptance criteria:**
+- [ ] CPU/memory/name sorting, unknown-value placement and numeric PID ties are deterministic; selection stays with its identity rather than a row index.
+- [ ] Up/Down/j/k moves one selection without wrap and scrolls only to keep it visible; repeated Down at the final page then Up moves immediately.
+- [ ] Refresh/list shrink/exit/resize chooses the specified neighboring rank or clears an empty list; selected highlight and range/count are accurate.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` covers reorder, PID replacement, empty/shrinking lists, last-page navigation and resized capacity.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] In `make run`, watch the selected identity while changing c/m/n and navigating beyond one page.
+
+**Dependencies:** Task 11.
+**Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
+**Estimated scope:** Medium, 4 files. **Spec:** PB-02, PB-04.
+
+## Checkpoint D: Sensors and useful process rows — after Tasks 10–12
+
+- [ ] Full test/check/build gate passes; CPU/SoC/Tctl/source labels match verified data scope.
+- [ ] Process identities, sorts, visible selection and viewport work through reordering/exit without losing ordinary terminal controls.
+- [ ] Present the working monitor and record remaining unavailable sensors; do not expand vendor support to conceal N/A.
+
+## Task 13: Filter editor
+
+**Description:** Make `/` a live literal process filter with safe text editing,
+commit/cancel behavior and explicit no-match feedback.
+
+**Acceptance criteria:**
+- [ ] Program/PID/user matching follows the specified ASCII case behavior and 128-byte UTF-8 limit, with no regex or argument search; preview and counts are correct.
+- [ ] Enter commits, Esc restores the prior query/selection, normal Esc clears, and Backspace/Ctrl-U/paste respect character boundaries and input sanitization.
+- [ ] Command letters, spaces and `?` remain editor text; Ctrl-C is global, sampling stays live, and zero matches has no selected row or Enter action.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` covers PB-03, UTF-8 limits, cancellation, command-letter text and the no-match path.
+- [ ] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed with an editor sequence added to the existing harness.
+- [ ] In `make run`, filter by user/PID/name, cancel an edit, commit a no-match query and clear it without triggering a normal shortcut.
+
+**Dependencies:** Tasks 6, 12.
+**Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`, `tests/pty_smoke.py`.
+**Estimated scope:** Medium, 5 files. **Spec:** PB-03; filter part of UI-04.
+
+## Task 14: Inspection popup
+
+**Description:** Open a read-only popup for the selected process using bounded,
+identity-checked on-demand detail reads.
+
+**Acceptance criteria:**
+- [ ] Enter presents the specified fields; before/after start-time checks bind details to one identity, and exit/reuse displays Process exited without retargeting the popup.
+- [ ] Cmdline handles NULs, empty/denied/invalid input and the 8 KiB truncation limit safely; arguments are never logged, executed, persisted, read from environ or included in snapshots.
+- [ ] Popup-local scrolling/Enter/Esc and return focus work; paused numeric values remain frozen while explicit identity/text reads are allowed, and a narrow viewport clips/wraps safely.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` covers PB-05/PB-06, identity changes around the read and paused-open behavior.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] In `make run`, inspect/scroll/close a known process, then inspect an exit fixture; no signal or priority action is offered.
+
+**Dependencies:** Tasks 4, 11–13.
+**Files likely touched:** `metrics.blood`, `main.blood`, `draw.blood`, `monitor_tests.blood`.
+**Estimated scope:** Medium, 4 files. **Spec:** PB-05, PB-06; inspector part of UI-04/UI-06.
+
+## Task 15: Focus/help routing
+
+**Description:** Complete the explicit keyboard state machine and context-aware
+command rail across the process editor, picker, inspector and help.
+
+**Acceptance criteria:**
+- [ ] 1/2/3/4 focus the specified pane; normal process navigation only acts with process focus, and sort/filter/picker actions select the required focus.
+- [ ] All modes obey the spec's key table, release-event rule, Ctrl-C exit, local navigation and close/return-focus semantics without nested modals or background actions.
+- [ ] Help, footer and `--help` document actual commands/units, selected-interface behavior and scoped/unavailable sensors; flat is status text, not an inactive tree toggle.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` includes a mode/key transition matrix and deterministic focus restoration assertions.
+- [ ] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed with visible state checks.
+- [ ] `./btop-blood --help` and `make run` agree; inspect help in both full and minimum-size views.
+
+**Dependencies:** Tasks 6, 13, 14.
+**Files likely touched:** `main.blood`, `draw.blood`, `monitor_tests.blood`, `tests/pty_smoke.py`.
+**Estimated scope:** Medium, 4 files. **Spec:** UI-04; mode isolation for PB-06.
+
+## Checkpoint E: Process investigation — after Tasks 13–15
+
+- [ ] Full test/check/build gate passes; filter → select → inspect → close restores the intended pane/query/selection.
+- [ ] Picker/help/editor/inspector consume their own navigation and Ctrl-C restores the terminal from each mode.
+- [ ] Present the complete interaction path for review before changing final layout geometry.
+
+## Task 16: Classic+ layout
+
+**Description:** Put the already integrated data/workflows into the approved
+Classic+ composition using one shared integer-cell geometry calculation.
+
+**Acceptance criteria:**
+- [ ] At 144×44, palette roles, CPU/GPU top, memory/disks middle-left, network bottom-left, right process workspace, header and footer match the specified allocation.
+- [ ] Full/compact thresholds and omission priorities meet UI-02; 80×24 retains four process rows, required values and quit/help, while below-minimum shows only the safe resize view.
+- [ ] Drawing and keyboard viewport/popup code use the same rectangles/columns/capacity; numeric digits/units and selected identity survive resizing and long labels.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` asserts geometry/borders/numeric suffixes at 144×44, 120×36, 120×40, 100×30, 80×24 and 160×50 plus threshold edges.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] Compare `make run` against the local Classic+ PNG and capture full/compact evidence; runtime values remain real.
+
+**Dependencies:** Tasks 8, 10, 15.
+**Files likely touched:** `draw.blood`, `main.blood`, `monitor_tests.blood`.
+**Estimated scope:** Medium, 3 files. **Spec:** UI-01, UI-02; part of UI-05.
+
+## Task 17: History presentation
+
+**Description:** Finish Classic+'s CPU area trace and RX plot on top of the
+already verified timestamped series and shared bucketing semantics.
+
+**Acceptance criteria:**
+- [ ] CPU retains 0–100%; RX uses the specified power-of-two ceiling with 1 KiB/s minimum, clear RX attribution and valid scale/time labels.
+- [ ] Cell/braille traces and quiet fill preserve visible peaks/gaps at varied widths, with no interpolation through failure/pause/startup intervals.
+- [ ] Warmup/N/A/STALE/PAUSED and true zero remain distinct in panels and overall status; upload stays a numeric readout rather than an unlabelled second trace.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` tests all-zero and high RX, irregular samples, a known spike/gap, edge columns and pause/resume rendering.
+- [ ] `.blood/bin/blood build -o ./btop-blood` succeeds.
+- [ ] Review full/compact `make run` traces and confirm `--once` remains readable without ANSI or synthetic historical data.
+
+**Dependencies:** Tasks 3, 5, 16.
+**Files likely touched:** `metrics.blood`, `draw.blood`, `monitor_tests.blood`.
+**Estimated scope:** Medium, 3 files. **Spec:** ST-05, UI-03.
+
+## Task 18: Terminal fallbacks
+
+**Description:** Make the final layout and modal surfaces safe across color,
+glyph and text-width capabilities and disruptive resizes.
+
+**Acceptance criteria:**
+- [ ] Truecolor/256/16/mono and ASCII fallback fixtures retain readable panels, meters and selection without installing fonts or relying on color alone.
+- [ ] UTF-8, wide/combining and escaped labels fit by display cells; final numeric/unit suffixes and border cells are preserved.
+- [ ] An active query/popup/picker/help survives shrinking below minimum and returning; no hidden modal is accepted/cancelled or painted partially in the resize prompt.
+
+**Verification:**
+- [ ] `.blood/bin/blood test monitor_tests.blood` covers UI-05's capabilities, hostile names, popup bounds and resize-state retention.
+- [ ] `.blood/bin/blood build -o ./btop-blood` and `python3 tests/pty_smoke.py` succeed with a modal resize sequence.
+- [ ] Manually review the normal terminal and supported no-color/ASCII environments; record any engine-limited behavior rather than patching vendor code.
+
+**Dependencies:** Tasks 15–17.
+**Files likely touched:** `draw.blood`, `main.blood`, `monitor_tests.blood`, `tests/pty_smoke.py`.
+**Estimated scope:** Medium, 4 files. **Spec:** UI-02, UI-05.
+
+## Checkpoint F: Full Classic+ screen — after Tasks 16–18
+
+- [ ] Full test/check/build gate passes; reference/full/compact/below-minimum screenshots and geometry assertions agree.
+- [ ] The complete process/network interaction path works after resize and in fallback fixtures, with no false readouts or lost selection.
+- [ ] Present visual evidence for review; resolve material Classic+ deviations before final runtime/performance acceptance.
+
+## Task 19: Runtime regression path
+
+**Description:** Strengthen actual PTY and CLI checks so feature integration,
+cleanup and visible outcomes are verified rather than merely sending keys.
+
+**Acceptance criteria:**
+- [ ] A visible filter → selection → inspection → close → interface choice → pause/resume → resize → quit path is asserted; hardware-absence variants also have deterministic headless coverage without new production test flags.
+- [ ] q/Ctrl-C/SIGTERM, modal Ctrl-C, error/terminal-loss paths restore modes/cursor/alternate screen as supported; help/invalid-argument/non-TTY exits remain useful.
+- [ ] `--once` is exactly the declared plain 120×40 snapshot behavior with default selection/sort, actual comparison timing, honest missing values and no ANSI/cmdline leak.
+
+**Verification:**
+- [ ] `make test` includes stronger `tests/pty_smoke.py` assertions and targeted runtime regressions.
+- [ ] `make check` and `.blood/bin/blood build -o ./btop-blood` succeed.
+- [ ] Run the PTY path on the primary user terminal; record skips caused by genuinely missing hardware separately from passes.
+
+**Dependencies:** Task 18.
+**Files likely touched:** `tests/pty_smoke.py`, `main.blood`, `monitor_tests.blood`, `draw.blood`.
+**Estimated scope:** Medium, 4 files. **Spec:** UI-06, PB-06; integration of ST-06.
+
+## Task 20: Target validation/performance
+
+**Description:** Collect reproducible normal-user AMD, visual and performance
+evidence before claiming the spec's physical-machine criteria are met.
+
+**Acceptance criteria:**
+- [ ] HW-06 records kernel/source identities, comparable raw readings, correct labels, available/denied/missing values and root attribution on the primary machine, with no sudo/vendor tools.
+- [ ] Record first-paint, sample/paint p95 and input latency at 144×44 against the 500/200/250 ms targets; benchmark a stable 1000-row fixture and report actual live process count without presenting synthetic parser timing as real filesystem collection.
+- [ ] A ten-minute stable-workload run shows bounded histories/UI retention and investigated memory growth; visual full/compact evidence and any failed/blocked checks are recorded, not marked passed without evidence.
+
+**Verification:**
+- [ ] Create focused `bench_classic_*` functions without service needs; run `.blood/bin/blood bench -k classic --samples 100 --json` for reproducible pure parse/sort/layout/encode evidence, alongside live PTY timing.
+- [ ] Add/run `python3 tests/benchmark_monitor.py --duration 600` for first-paint/input/RSS observation, plus `make test` and a fresh executable build.
+- [ ] Review `docs/classic-plus/validation.md`; keep workload, warm/cold distinction, hardware, sample count and limitations explicit. A missed budget requires a scoped fix/retest or user-reviewed spec change, not automatic concurrency.
+
+**Dependencies:** Task 19.
+**Files likely touched:** `benchmarks.blood`, `tests/benchmark_monitor.py`, `Makefile`, `docs/classic-plus/validation.md`.
+**Estimated scope:** Medium, 4 files. **Spec:** HW-06, UI-07; sustained ST-05.
+
+## Task 21: Documentation/acceptance audit
+
+**Description:** Reconcile the shipped behavior, evidence and user documentation
+after runtime/performance checks, then present the completed feature for review.
+
+**Acceptance criteria:**
+- [ ] README setup/keys/metrics/limits match the real Classic+ app and no longer describe implemented features as mock-only; help/CLI consistency is verified, not assumed.
+- [ ] Every one of the 26 source criteria below has test or recorded manual evidence; no task/checkpoint is marked done with an unresolved failure or an unavailable test environment masquerading as a pass.
+- [ ] Validation and spec index accurately record implementation/review status, retain explicit deferred scope, preserve ignored local docs/assets, and identify any remaining hardware limitations.
+
+**Verification:**
+- [ ] `make test`, `make check`, `.blood/bin/blood build -o ./btop-blood`, and `git diff --check` pass for the final code state.
+- [ ] Compare `./btop-blood --help`, `./btop-blood --once` and the real interactive workflow with README; all described controls work.
+- [ ] Present the acceptance/evidence audit for human review; no push, merge, release or change to ignore rules is implied.
+
+**Dependencies:** Task 20.
+**Files likely touched:** `README.md`, `docs/classic-plus/SPEC.md`, `docs/classic-plus/capability-map.md`, `docs/classic-plus/validation.md`.
+**Estimated scope:** Medium, 4 files. **Spec:** UI-08; complete acceptance audit.
+
+## Checkpoint G: Complete — after Tasks 19–21
+
+- [ ] Final full test/check/build gate and all 26 acceptance criteria are evidenced, including primary-machine/manual checks.
+- [ ] Normal terminal ownership, plain snapshot, full/compact visuals, resource bounds, source truthfulness and documentation meet the standing Definition of Done.
+- [ ] Human has reviewed the completed result and any limitations; no automatic commit/push/release is performed without authorization.
+
+## Acceptance traceability
+
+Each row names the task that establishes or completes the criterion. Checkpoint
+and Task 21 audit evidence must point to the eventual tests/validation sections.
+
+| Criterion | Tasks |
+| --- | --- |
+| ST-01 | 1, 11 |
+| ST-02 | 2 |
+| ST-03 | 5 |
+| ST-04 | 5, 6 |
+| ST-05 | 3, 5, 17, 20 |
+| ST-06 | 1–3, 19 |
+| HW-01 | 9 |
+| HW-02 | 9, 10 |
+| HW-03 | 9 |
+| HW-04 | 4, 7 |
+| HW-05 | 8 |
+| HW-06 | 9, 10, 20 |
+| PB-01 | 4, 11 |
+| PB-02 | 12 |
+| PB-03 | 13 |
+| PB-04 | 12, 16 |
+| PB-05 | 14 |
+| PB-06 | 14, 15, 19 |
+| UI-01 | 16 |
+| UI-02 | 16, 18 |
+| UI-03 | 3, 17 |
+| UI-04 | 6, 13–15 |
+| UI-05 | 16, 18 |
+| UI-06 | 6, 14, 19 |
+| UI-07 | 20 |
+| UI-08 | 15, 21 |
+
+## Approval gate
+
+- [x] Human reviewed and approved this plan and task list on 2026-12-26, before Task 1 began.
+
+This completes the shared Plan/Tasks gate from `spec-driven-development`.
+Implementation progress remains unchecked; the approval commit changes no code.
