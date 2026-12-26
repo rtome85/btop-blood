@@ -80,10 +80,11 @@ make test
 make check
 ```
 
-Blood tests cover parsing, CPU accounting, PID reuse, memory, network counters,
-keyboard handling, sorting, and rendering at several sizes. The Python PTY test
-checks raw mode, resizing, pause/help, and restoration after `q`, Ctrl-C, and
-SIGTERM. `make check` runs Blood check and lint.
+Blood tests cover parsing, CPU accounting, PID reuse, memory, interface counters
+and Auto selection, the interface picker, the libc boundary, keyboard handling,
+sorting, and rendering at several sizes. The Python PTY test checks raw mode,
+resizing, pause/help/picker, and restoration after `q`, Ctrl-C, and SIGTERM.
+`make check` runs Blood check and lint.
 
 The only dependency is Blood's first-party `terminal` package (plus its
 transitive `ansi` and `ui.tokens` packages), pinned by `package.lock`.
