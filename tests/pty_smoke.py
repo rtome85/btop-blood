@@ -418,14 +418,41 @@ def command_line():
     assert b"--once" in no_tty.stderr
 
 
+def quiet_stretch(process):
+    """The longest time between two moves of the process's read count, while it runs."""
+    longest, count, moved = 0.0, None, None
+    deadline = time.monotonic() + 8
+    while process.poll() is None:
+        assert time.monotonic() < deadline, "--once did not finish"
+        try:
+            with open(f"/proc/{process.pid}/io") as source:
+                latest = next(line for line in source if line.startswith("syscr:"))
+        except OSError:
+            break  # it has just exited
+        now = time.monotonic()
+        if latest != count:
+            if count is not None:
+                longest = max(longest, now - moved)
+            count, moved = latest, now
+        time.sleep(0.001)
+    return longest
+
+
 def snapshot():
     with sentinels():
-        started = time.monotonic()
-        done = subprocess.run([str(BINARY), "--once"], capture_output=True, timeout=8, check=True, env=ENV)
-        took = time.monotonic() - started
-    assert took >= 0.25, f"--once did not wait between its samples ({took:.3f}s)"
-    assert done.stderr == b"" and b"\x1b" not in done.stdout, "plain snapshot contains escape sequences"
-    text = done.stdout.decode()
+        process = subprocess.Popen(
+            [str(BINARY), "--once"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=ENV,
+        )
+        try:
+            # Both samples read many files; only the wait between them reads nothing for long.
+            waited = quiet_stretch(process)
+            output, errors = process.communicate(timeout=8)
+        finally:
+            process.kill()
+    assert process.returncode == 0, f"--once failed: {errors!r}"
+    assert waited >= 0.2, f"--once did not wait between its samples ({waited:.3f}s)"
+    assert errors == b"" and b"\x1b" not in output, "plain snapshot contains escape sequences"
+    text = output.decode()
     lines = text.split("\n")
     assert len(lines) == 41 and lines[-1] == "", f"snapshot is {len(lines) - 1} rows, not 40"
     for line in lines[:-1]:
