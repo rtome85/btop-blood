@@ -1,8 +1,8 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–18G merged, with Checkpoints A–E; Tasks 19–21 done on
-`feat/classic-plus-checkpoint-g` except the checks left unticked. Checkpoints F
-and G await the user's review (last updated 2026-12-26).
+Status: Tasks 1–18G merged, with Checkpoints A–E; Tasks 19–21 work merged in
+[PR #10](https://github.com/rtome85/btop-blood/pull/10) except the checks left
+unticked. Checkpoints F and G await the user's review (last updated 2026-12-27).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.

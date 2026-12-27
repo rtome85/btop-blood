@@ -1,8 +1,8 @@
 # Implementation Plan: Classic+ V1
 
 Status: approved by the user on 2026-12-26; Tasks 1–18G merged (18A–18G: design fidelity, added at
-the user's request). Tasks 19–21 done on `feat/classic-plus-checkpoint-g`; Checkpoints F and G
-await the user's review (last updated 2026-12-26).
+the user's request). Tasks 19–21 work merged (PR #10); Tasks 19 and 21 keep unticked checks, and
+Checkpoints F and G await the user's review (last updated 2026-12-27).
 Created 2026-12-26.
 
 Source spec: [Classic+ V1](../classic-plus/SPEC.md).
