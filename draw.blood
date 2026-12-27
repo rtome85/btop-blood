@@ -967,7 +967,8 @@ pub fn help_lines(s: State) -> Vec<str> {
         "CPU is sampled from deltas; process 100% is one core.", "Network shows one interface, never a sum.",
         "Auto follows the default route; i pins one.", "~ marks a requested clock. SoC power includes the CPU.",
         "Table memory and pairs like 2.3G/8.0G are binary units.",
-        "Under 120×36: fewer cores; no User column or totals.",
+        "Under 120×36: fewer cores, no User column or net totals.",
+        "The smallest windows also drop the root disk readings.",
         "Read-only Linux /proc monitor. No process control."
     ]
     wrap(mut lines, cpu_sources(s.hw), HELP_WIDTH - 4)

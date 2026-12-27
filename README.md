@@ -5,14 +5,13 @@ history and per-core meters, AMD CPU sensors and GPU readings, memory and swap, 
 filesystem, one network interface, and a filterable process table with a read-only inspector, in a dark
 palette with rounded panels.
 
-The next version, `Classic+`, is being built in steps
-([progress](docs/tasks/todo.md)). The measurements, the process workflows and the Classic+
-layout are in.
+The screen follows the `Classic+` design. Its build tasks and what is still open for
+review are in [the task list](docs/tasks/todo.md).
 
 ## Run
 
 Requires Linux with `/proc`, Blood 0.0.23, Clang 16+, and Make. Python 3 is
-used only by the PTY smoke test. This workspace already has the compiler in
+used only by the PTY test and benchmark. This workspace already has the compiler in
 `.blood/`; for a fresh checkout, follow [Blood setup](#blood-setup) first.
 
 ```sh
@@ -46,14 +45,14 @@ restores terminal settings on quit and termination signals.
 
 | Key | Action |
 | --- | --- |
-| `q`, Ctrl-C | Quit |
+| `q`, Ctrl-C | Quit (only Ctrl-C while something is open) |
 | Space | Pause or resume sampling |
 | `1` / `2` / `3` / `4` | Focus CPU / memory / network / processes (double border) |
-| `c` / `m` / `n` | Sort processes by CPU / resident memory / name |
+| `c` / `m` / `n` | Focus processes and sort by CPU / resident memory / name |
 | ↑ / ↓, `k` / `j` | Move the process selection (process focus) |
 | Enter | Inspect the selected process (process focus): ↑ / ↓ scroll, Enter or Esc close |
-| `/` | Filter processes: type, Enter keep, Esc cancel, Ctrl-U clear |
-| `i` | Choose the network interface: ↑ / ↓, Enter apply, Esc cancel |
+| `/` | Focus processes and filter them: type, Enter keep, Esc cancel, Ctrl-U clear |
+| `i` | Focus network and choose the interface: ↑ / ↓, Enter apply, Esc cancel |
 | `?` | Help: ↑ / ↓ scroll, `?` or Esc close |
 | Esc | Clear the filter |
 
@@ -118,12 +117,25 @@ make test
 make check
 ```
 
-Blood tests cover parsing, CPU accounting, PID reuse, memory, interface counters
+`make test` runs both. Blood tests cover parsing, CPU accounting, PID reuse, memory, interface counters
 and Auto selection, the interface picker, the libc boundary, root filesystem,
 GPU and CPU sensor discovery, process users and selection, keyboard handling,
-sorting, filtering, inspection, focus and mode routing, and rendering at several sizes. The Python PTY test
-checks raw mode, resizing, every input mode, and restoration after `q`, Ctrl-C, and SIGTERM.
-`make check` runs Blood check and lint.
+sorting, filtering, inspection, focus and mode routing, and rendering at several sizes and on a
+machine without sensors. The Python PTY test reads an emulated screen: it filters, selects,
+inspects, chooses an interface, pauses, resizes and quits, checks terminal restoration after
+`q`, Ctrl-C and termination signals, and checks the command line and `--once`. `make check` runs
+Blood check and lint.
+
+Two benchmarks are separate from the tests:
+
+```sh
+make bench                             # parsing, sorting, drawing and encoding on fixed data
+python3 tests/benchmark_monitor.py     # first paint, live ticks, key response and memory, 10 min
+```
+
+`--duration`, `--starts` and `--extra` (idle processes to add) shorten or load the second one. On
+a Ryzen 7 8745HS with about 1000 processes it measured well inside the targets of 500 ms to
+first paint, 200 ms per sample and 250 ms to answer a key.
 
 The only dependency is Blood's first-party `terminal` package (plus its
 transitive `ansi` and `ui.tokens` packages), pinned by `package.lock`.
@@ -158,7 +170,8 @@ terminal packages.
 
 ## Design proposals
 
-The editable [Pen document](docs/btop-variants.pen) contains three directions based
+These files are kept locally and are not in the repository, so the links work only in a
+checkout that has them. The editable [Pen document](docs/btop-variants.pen) contains three directions based
 on the btop reference. [Compare them in the PDF](design-previews/comparison.pdf).
 
 | Variant | Direction | Preview |
@@ -173,6 +186,7 @@ keys documented above.
 
 ## Limitations
 
-This version omits other disks and GPUs, process trees, argument
-search, and process control.
+This version omits other disks and GPUs (including Intel and NVIDIA), process trees, argument
+search, and process control. It has no configuration file, themes or mouse support. The libc
+layouts are checked for x86-64 glibc only, and sensors were tried on one AMD APU.
 Blood is pre-alpha; compiler compatibility may change before 1.0.

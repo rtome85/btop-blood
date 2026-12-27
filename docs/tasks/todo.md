@@ -1,7 +1,8 @@
 # Classic+ V1 — Implementation Tasks
 
-Status: Tasks 1–18G done and merged, with Checkpoints A–E; the Checkpoint F
-visual review is not yet signed off (last updated 2026-12-26).
+Status: Tasks 1–18G merged, with Checkpoints A–E; Tasks 19–21 done on
+`feat/classic-plus-checkpoint-g` except the checks left unticked. Checkpoints F
+and G await the user's review (last updated 2026-12-26).
 Read with [the plan](plan.md).
 Source: [Classic+ spec](../classic-plus/SPEC.md) and its four module specs.
 Baseline: `a80d7bd`. Dates/status describe planning, not completed implementation.
@@ -592,18 +593,25 @@ follow-ups merged in [PR #9](https://github.com/rtome85/btop-blood/pull/9); `mak
 cleanup and visible outcomes are verified rather than merely sending keys.
 
 **Acceptance criteria:**
-- [ ] A visible filter → selection → inspection → close → interface choice → pause/resume → resize → quit path is asserted; hardware-absence variants also have deterministic headless coverage without new production test flags.
-- [ ] q/Ctrl-C/SIGTERM, modal Ctrl-C, error/terminal-loss paths restore modes/cursor/alternate screen as supported; help/invalid-argument/non-TTY exits remain useful.
-- [ ] `--once` is exactly the declared plain 120×40 snapshot behavior with default selection/sort, actual comparison timing, honest missing values and no ANSI/cmdline leak.
+- [x] A visible filter → selection → inspection → close → interface choice → pause/resume → resize → quit path is asserted; hardware-absence variants also have deterministic headless coverage without new production test flags.
+- [x] q/Ctrl-C/SIGTERM, modal Ctrl-C, error/terminal-loss paths restore modes/cursor/alternate screen as supported; help/invalid-argument/non-TTY exits remain useful.
+- [x] `--once` is exactly the declared plain 120×40 snapshot behavior with default selection/sort, actual comparison timing, honest missing values and no ANSI/cmdline leak.
 
 **Verification:**
-- [ ] `make test` includes stronger `tests/pty_smoke.py` assertions and targeted runtime regressions.
-- [ ] `make check` and `.blood/bin/blood build -o ./btop-blood` succeed.
+- [x] `make test` includes stronger `tests/pty_smoke.py` assertions and targeted runtime regressions.
+- [x] `make check` and `.blood/bin/blood build -o ./btop-blood` succeed.
 - [ ] Run the PTY path on the primary user terminal; record skips caused by genuinely missing hardware separately from passes.
 
 **Dependencies:** Task 18.
 **Files likely touched:** `tests/pty_smoke.py`, `main.blood`, `monitor_tests.blood`, `draw.blood`.
 **Estimated scope:** Medium, 4 files. **Spec:** UI-06, PB-06; integration of ST-06.
+
+Results 2026-12-26: `make test` (119 Blood tests, PTY smoke), `make check` and a
+fresh build pass. The PTY test now reads an emulated screen and asserts what is
+visible; no application code needed changing. Terminal loss exits 1; the lost
+terminal's modes cannot be inspected. After startup a failed read goes stale
+instead of exiting, so terminal loss is the only runtime error exit. The run in
+the user's own terminal emulator is still open.
 
 ## Task 20: Target validation/performance
 
@@ -611,18 +619,23 @@ cleanup and visible outcomes are verified rather than merely sending keys.
 evidence before claiming the spec's physical-machine criteria are met.
 
 **Acceptance criteria:**
-- [ ] HW-06 records kernel/source identities, comparable raw readings, correct labels, available/denied/missing values and root attribution on the primary machine, with no sudo/vendor tools.
-- [ ] Record first-paint, sample/paint p95 and input latency at 144×44 against the 500/200/250 ms targets; benchmark a stable 1000-row fixture and report actual live process count without presenting synthetic parser timing as real filesystem collection.
-- [ ] A ten-minute stable-workload run shows bounded histories/UI retention and investigated memory growth; visual full/compact evidence and any failed/blocked checks are recorded, not marked passed without evidence.
+- [x] HW-06 records kernel/source identities, comparable raw readings, correct labels, available/denied/missing values and root attribution on the primary machine, with no sudo/vendor tools.
+- [x] Record first-paint, sample/paint p95 and input latency at 144×44 against the 500/200/250 ms targets; benchmark a stable 1000-row fixture and report actual live process count without presenting synthetic parser timing as real filesystem collection.
+- [x] A ten-minute stable-workload run shows bounded histories/UI retention and investigated memory growth; visual full/compact evidence and any failed/blocked checks are recorded, not marked passed without evidence.
 
 **Verification:**
-- [ ] Create focused `bench_classic_*` functions without service needs; run `.blood/bin/blood bench -k classic --samples 100 --json` for reproducible pure parse/sort/layout/encode evidence, alongside live PTY timing.
-- [ ] Add/run `python3 tests/benchmark_monitor.py --duration 600` for first-paint/input/RSS observation, plus `make test` and a fresh executable build.
-- [ ] Review `docs/classic-plus/validation.md`; keep workload, warm/cold distinction, hardware, sample count and limitations explicit. A missed budget requires a scoped fix/retest or user-reviewed spec change, not automatic concurrency.
+- [x] Create focused `bench_classic_*` functions without service needs; run `.blood/bin/blood bench -k classic --samples 100 --json` for reproducible pure parse/sort/layout/encode evidence, alongside live PTY timing.
+- [x] Add/run `python3 tests/benchmark_monitor.py --duration 600` for first-paint/input/RSS observation, plus `make test` and a fresh executable build.
+- [x] Review `docs/classic-plus/validation.md`; keep workload, warm/cold distinction, hardware, sample count and limitations explicit. A missed budget requires a scoped fix/retest or user-reviewed spec change, not automatic concurrency.
 
 **Dependencies:** Task 19.
 **Files likely touched:** `benchmarks.blood`, `tests/benchmark_monitor.py`, `Makefile`, `docs/classic-plus/validation.md`.
 **Estimated scope:** Medium, 4 files. **Spec:** HW-06, UI-07; sustained ST-05.
+
+Results 2026-12-26: at 967–994 processes over 600 s, sample and paint p95 was
+23.1 ms, first paint p95 26.4 ms and key response p95 at most 20.6 ms; resident
+memory stayed at 4260 KiB from 180 s. Screens were captured from a PTY, not the
+desktop terminal. Details are in `docs/classic-plus/validation.md` (local).
 
 ## Task 21: Documentation/acceptance audit
 
@@ -630,18 +643,25 @@ evidence before claiming the spec's physical-machine criteria are met.
 after runtime/performance checks, then present the completed feature for review.
 
 **Acceptance criteria:**
-- [ ] README setup/keys/metrics/limits match the real Classic+ app and no longer describe implemented features as mock-only; help/CLI consistency is verified, not assumed.
+- [x] README setup/keys/metrics/limits match the real Classic+ app and no longer describe implemented features as mock-only; help/CLI consistency is verified, not assumed.
 - [ ] Every one of the 26 source criteria below has test or recorded manual evidence; no task/checkpoint is marked done with an unresolved failure or an unavailable test environment masquerading as a pass.
-- [ ] Validation and spec index accurately record implementation/review status, retain explicit deferred scope, preserve ignored local docs/assets, and identify any remaining hardware limitations.
+- [x] Validation and spec index accurately record implementation/review status, retain explicit deferred scope, preserve ignored local docs/assets, and identify any remaining hardware limitations.
 
 **Verification:**
-- [ ] `make test`, `make check`, `.blood/bin/blood build -o ./btop-blood`, and `git diff --check` pass for the final code state.
-- [ ] Compare `./btop-blood --help`, `./btop-blood --once` and the real interactive workflow with README; all described controls work.
-- [ ] Present the acceptance/evidence audit for human review; no push, merge, release or change to ignore rules is implied.
+- [x] `make test`, `make check`, `.blood/bin/blood build -o ./btop-blood`, and `git diff --check` pass for the final code state.
+- [x] Compare `./btop-blood --help`, `./btop-blood --once` and the real interactive workflow with README; all described controls work.
+- [x] Present the acceptance/evidence audit for human review; no push, merge, release or change to ignore rules is implied.
 
 **Dependencies:** Task 20.
 **Files likely touched:** `README.md`, `docs/classic-plus/SPEC.md`, `docs/classic-plus/capability-map.md`, `docs/classic-plus/validation.md`.
 **Estimated scope:** Medium, 4 files. **Spec:** UI-08; complete acceptance audit.
+
+Results 2026-12-26: 25 of the 26 criteria have test or recorded evidence; UI-07
+is partial because the app has not been reviewed in the desktop terminal, so the
+second criterion stays open. The audit table is in
+`docs/classic-plus/validation.md` (local). `make test` (120 Blood tests, PTY
+smoke), `make check` and a fresh build pass. The audit added one help line naming
+the root readings that the smallest windows drop.
 
 ## Checkpoint G: Complete — after Tasks 19–21
 
